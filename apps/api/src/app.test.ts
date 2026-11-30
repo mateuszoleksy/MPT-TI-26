@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
+import type { SourceOffer } from '@promo/shared';
 import { buildApp } from './app.js';
 
 test('validates filters before reading the database', async () => {
@@ -27,6 +28,28 @@ test('validates filters before reading the database', async () => {
     assert.equal(blankSearch.statusCode, 200);
     assert.equal(blankSearch.json().filters.q, undefined);
     assert.equal(calls, 3);
+  } finally {
+    await app.close();
+  }
+});
+
+test('passes an HTTP search phrase to the offer reader and returns matching offers', async () => {
+  const offers = [{ name: 'Mleko UHT 3,2%' }, { name: 'Masło ekstra 82%' }];
+  const app = await buildApp(
+    async (filters) => {
+      const items = filters.q
+        ? offers.filter((offer) => offer.name.toLowerCase().includes(filters.q!.toLowerCase()))
+        : offers;
+      return { items: items as unknown as SourceOffer[], total: items.length, filters };
+    },
+    async () => {},
+    false,
+  );
+  try {
+    const response = await app.inject('/api/offers?q=%20%20MLEKO%20%20');
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json().items, [{ name: 'Mleko UHT 3,2%' }]);
+    assert.equal(response.json().filters.q, 'MLEKO');
   } finally {
     await app.close();
   }
