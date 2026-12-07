@@ -8,8 +8,15 @@ import {
   text,
   timestamp,
   index,
+  customType,
 } from 'drizzle-orm/pg-core';
 import type { SourceOffer } from '../index.js';
+
+const bytea = customType<{ data: Buffer }>({
+  dataType() {
+    return 'bytea';
+  },
+});
 
 export const offerCandidates = pgTable(
   'offer_candidates',
@@ -23,7 +30,11 @@ export const offerCandidates = pgTable(
     validFrom: date('valid_from').notNull(),
     validTo: date('valid_to').notNull(),
     payload: jsonb('payload').$type<SourceOffer>().notNull(),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', {
+      withTimezone: true,
+    })
+      .defaultNow()
+      .notNull(),
   },
   (table) => [
     index('offer_candidates_store_dates').on(table.store, table.validFrom, table.validTo),
@@ -32,8 +43,24 @@ export const offerCandidates = pgTable(
 
 export const scrapeRuns = pgTable('scrape_runs', {
   id: serial('id').primaryKey(),
-  recordedAt: timestamp('recorded_at', { withTimezone: true }).defaultNow().notNull(),
+  recordedAt: timestamp('recorded_at', {
+    withTimezone: true,
+  })
+    .defaultNow()
+    .notNull(),
   status: text('status').notNull(),
   saved: integer('saved').notNull(),
   details: jsonb('details').notNull(),
+});
+
+export const productImages = pgTable('product_images', {
+  url: text('url').primaryKey(),
+  contentType: text('content_type').notNull(),
+  data: bytea('data').notNull(),
+  sizeBytes: integer('size_bytes').notNull(),
+  downloadedAt: timestamp('downloaded_at', {
+    withTimezone: true,
+  })
+    .defaultNow()
+    .notNull(),
 });

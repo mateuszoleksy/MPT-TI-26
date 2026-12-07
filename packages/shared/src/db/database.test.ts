@@ -411,3 +411,40 @@ test('groups matching offers across leaflets while retaining every occurrence', 
   expect(new Set(result.items[0].sources?.map((s) => s.leafletId)).size).toBe(2);
   expect(await actual.select().from(schema.offerCandidates)).toHaveLength(4);
 });
+
+test('stores product images without duplicates and skips downloaded URLs', async () => {
+  const { listPendingImageUrls, saveProductImage } = await import('./index.js');
+
+  await actual.delete(schema.productImages);
+
+  const firstUrl = 'https://imgproxy.blix.pl/first.jpg';
+  const secondUrl = 'https://imgproxy.blix.pl/second.jpg';
+
+  await saveSourceOffers(db, [
+    { ...row('image-a'), imageUrl: firstUrl },
+    { ...row('image-b'), imageUrl: firstUrl },
+    { ...row('image-c'), imageUrl: secondUrl },
+    { ...row('image-d'), imageUrl: null },
+  ]);
+
+  expect(await listPendingImageUrls(db)).toEqual([firstUrl, secondUrl]);
+
+  const image = {
+    url: firstUrl,
+    contentType: 'image/jpeg',
+    data: Buffer.from([255, 216, 255, 217]),
+  };
+
+  expect(await saveProductImage(db, image)).toBe(true);
+  expect(await saveProductImage(db, image)).toBe(false);
+
+  const stored = await actual.select().from(schema.productImages);
+
+  expect(stored).toHaveLength(1);
+  expect(stored[0].url).toBe(firstUrl);
+  expect(stored[0].contentType).toBe('image/jpeg');
+  expect(stored[0].sizeBytes).toBe(4);
+  expect(Buffer.from(stored[0].data)).toEqual(image.data);
+
+  expect(await listPendingImageUrls(db)).toEqual([secondUrl]);
+});

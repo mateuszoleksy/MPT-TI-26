@@ -98,3 +98,52 @@ python -m unittest discover -s apps/scraper/scripts
 Missing or conflicting fields remain unknown. For priced bundles, OCR also checks the full page and attaches the condition when the reward name and price match the offer. Other conditions outside the product crop may be missed. Empty leaflets are reported while other sources continue.
 
 Regular, previous and lowest-30-days prices stay separate. OCR reuses identical image crops. The same offer on several pages or leaflets is shown once when its product, package size, prices, dates and conditions agree. Grouped offers keep their source links.
+
+## Product image downloader
+
+The image downloader retrieves product images from Blix
+using image URLs stored in the offer candidates.
+
+Apply database migrations and import offers before running
+the downloader.
+
+Preview pending images without downloading:
+
+```sh
+npm run offers:images -- --dry-run
+```
+
+Download a limited batch:
+
+```sh
+npm run offers:images -- --limit 5
+```
+
+Download all pending images:
+
+```sh
+npm run offers:images
+```
+
+Images are stored in the PostgreSQL `product_images` table
+with their source URL, binary data, MIME type, size and
+download timestamp.
+
+The downloader supports:
+
+- HTTPS URLs from imgproxy.blix.pl.
+- A 15-second request timeout.
+- A maximum of three download attempts.
+- A two-second delay before each request.
+- Exponential backoff and Retry-After handling.
+- Retries for network errors, HTTP 408, 429 and 5xx.
+- Image MIME type validation and a 10 MB size limit.
+- URL-based deduplication.
+- Resuming downloads without duplicating saved images.
+
+Failed downloads remain pending and can be retried by
+running the command again.
+
+The downloader is independent of the OCR image cache.
+It does not change existing offer image URLs or frontend
+image rendering.

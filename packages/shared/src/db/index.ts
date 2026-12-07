@@ -196,3 +196,50 @@ export async function listSourceOffers(db: Database, filters: OfferFilters, now 
     { isolationLevel: 'repeatable read', accessMode: 'read only' },
   );
 }
+
+export interface ProductImage {
+  url: string;
+  contentType: string;
+  data: Buffer;
+}
+
+export async function listPendingImageUrls(db: Database) {
+  const imageUrl = sql<string>`
+    ${schema.offerCandidates.payload}->>'imageUrl'
+  `;
+
+  const rows = await db
+    .selectDistinct({ url: imageUrl })
+    .from(schema.offerCandidates)
+    .where(
+      sql`${imageUrl} is not null
+        and ${imageUrl} <> ''
+        and not exists (
+          select 1
+          from ${schema.productImages}
+          where ${schema.productImages.url} = ${imageUrl}
+        )`,
+    )
+    .orderBy(imageUrl);
+
+  return rows.map((row) => row.url);
+}
+
+export async function saveProductImage(db: Database, image: ProductImage): Promise<boolean> {
+  const inserted = await db
+    .insert(schema.productImages)
+    .values({
+      url: image.url,
+      contentType: image.contentType,
+      data: image.data,
+      sizeBytes: image.data.length,
+    })
+    .onConflictDoNothing({
+      target: schema.productImages.url,
+    })
+    .returning({
+      url: schema.productImages.url,
+    });
+
+  return inserted.length > 0;
+}
