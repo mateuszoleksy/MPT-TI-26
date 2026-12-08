@@ -147,3 +147,21 @@ running the command again.
 The downloader is independent of the OCR image cache.
 It does not change existing offer image URLs or frontend
 image rendering.
+
+## Product image matching
+
+Match downloaded images in `product_images` to offers in `offer_candidates` (results are stored in `offer_image_matches` and served by `GET /api/offers/:id/image`):
+
+1. Exact **EAN** match (`method: 'ean'`).
+2. **Direct** source URL match against downloaded `product_images` (`method: 'direct'`).
+3. **Name + brand** token similarity with Polish normalization and configurable threshold (`method: 'name_brand'`).
+4. Explicit **placeholder** fallback when no candidate meets the threshold (`status: 'placeholder'`).
+
+Run matching manually (preview without writing with `--dry-run`, adjust similarity cutoff with `--threshold`, or print JSON with `--json`):
+
+```sh
+npm run offers:match-images -- --dry-run
+npm run offers:match-images -- --threshold 0.80 --json
+```
+
+`npm run offers:images` also refreshes image matches automatically after downloading unless `--no-match` is passed.

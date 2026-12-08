@@ -1,5 +1,10 @@
 import { parseArgs } from 'node:util';
-import { connectDatabase, listPendingImageUrls, saveProductImage } from '@promo/shared/db';
+import {
+  connectDatabase,
+  listPendingImageUrls,
+  matchAndSaveOfferImages,
+  saveProductImage,
+} from '@promo/shared/db';
 import { downloadImage } from './image-downloader.js';
 
 async function main() {
@@ -7,6 +12,7 @@ async function main() {
     options: {
       limit: { type: 'string' },
       'dry-run': { type: 'boolean' },
+      'no-match': { type: 'boolean' },
     },
   });
 
@@ -70,6 +76,13 @@ async function main() {
       failed,
       remaining: pending.length - saved - skipped,
     });
+
+    if (!args['no-match']) {
+      const matchSummary = await matchAndSaveOfferImages(database.db);
+      console.info(
+        `[images] Matched ${matchSummary.matched}/${matchSummary.total} offers (${Math.round(matchSummary.coverageRatio * 100)}%), placeholder: ${matchSummary.placeholder}`,
+      );
+    }
 
     if (failed > 0) {
       process.exitCode = 1;

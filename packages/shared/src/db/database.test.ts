@@ -4,7 +4,14 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { fileURLToPath } from 'node:url';
 import { OfferFiltersSchema, SourceOfferSchema, detectedConditionLabels } from '../index.js';
-import { listSourceOffers, saveSourceOffers, type Database } from './index.js';
+import {
+  getOfferImage,
+  listSourceOffers,
+  matchAndSaveOfferImages,
+  saveProductImage,
+  saveSourceOffers,
+  type Database,
+} from './index.js';
 import * as schema from './schema.js';
 
 const client = new PGlite();
@@ -41,7 +48,9 @@ beforeAll(async () => {
 });
 afterAll(() => client.close());
 beforeEach(async () => {
+  await actual.delete(schema.offerImageMatches);
   await actual.delete(schema.offerCandidates);
+  await actual.delete(schema.productImages);
   await actual.delete(schema.scrapeRuns);
 });
 
@@ -447,4 +456,109 @@ test('stores product images without duplicates and skips downloaded URLs', async
   expect(Buffer.from(stored[0].data)).toEqual(image.data);
 
   expect(await listPendingImageUrls(db)).toEqual([secondUrl]);
+});
+
+test('matches product images by EAN, direct URL, and name+brand with placeholder fallback', async () => {
+  const eanUrl = 'https://imgproxy.blix.pl/maslo-ean.jpg';
+  const kawaUrl = 'https://imgproxy.blix.pl/kawa-lavazza.jpg';
+  const eanBytes = Buffer.from([1, 2, 3, 4]);
+  const kawaBytes = Buffer.from([5, 6, 7, 8]);
+
+  await saveProductImage(db, {
+    url: eanUrl,
+    contentType: 'image/jpeg',
+    data: eanBytes,
+    source: 'blix',
+    ean: '5900123456789',
+    productName: 'Masło ekstra Mlekovita 200 g',
+    brand: 'Mlekovita',
+  });
+  await saveProductImage(db, {
+    url: kawaUrl,
+    contentType: 'image/webp',
+    data: kawaBytes,
+  });
+
+  await saveSourceOffers(db, [
+    {
+      ...row('offer-direct', 'biedronka', 24.99, 'Kawa ziarnista Lavazza Qualita Oro 1 kg'),
+      brand: 'Lavazza',
+      imageUrl: kawaUrl,
+    },
+    {
+      ...row('offer-ean', 'lidl', 5.99, 'Masło stołowe'),
+      ean: '5900123456789',
+      imageUrl: null,
+    },
+    {
+      ...row('offer-name', 'lidl', 22.99, 'Kawy ziarniste Lavazza Qualita Oro 500 g'),
+      brand: 'Lavazza',
+      imageUrl: null,
+    },
+    {
+      ...row('offer-placeholder', 'lidl', 4.49, 'Ryż biały 1 kg'),
+      imageUrl: 'https://imgproxy.blix.pl/not-downloaded.jpg',
+    },
+  ]);
+
+  const dryRunSummary = await matchAndSaveOfferImages(db, { dryRun: true });
+  expect(dryRunSummary).toEqual({
+    total: 4,
+    matched: 3,
+    placeholder: 1,
+    coverageRatio: 0.75,
+    byMethod: { ean: 1, direct: 1, name_brand: 1, none: 1 },
+  });
+  expect(await actual.select().from(schema.offerImageMatches)).toHaveLength(0);
+
+  const summary = await matchAndSaveOfferImages(db);
+  expect(summary).toEqual(dryRunSummary);
+
+  const offers = await listSourceOffers(db, filters({ sort: 'price' }));
+  const byId = new Map(offers.items.map((item) => [item.id, item]));
+
+  expect(byId.get('offer-ean')?.imageMatch).toEqual({
+    status: 'matched',
+    method: 'ean',
+    score: 1,
+    imageUrl: eanUrl,
+    imagePath: '/api/offers/offer-ean/image',
+    source: 'blix',
+  });
+  expect(byId.get('offer-direct')?.imageMatch).toEqual({
+    status: 'matched',
+    method: 'direct',
+    score: 1,
+    imageUrl: kawaUrl,
+    imagePath: '/api/offers/offer-direct/image',
+    source: 'blix',
+  });
+  expect(byId.get('offer-name')?.imageMatch?.status).toBe('matched');
+  expect(byId.get('offer-name')?.imageMatch?.method).toBe('name_brand');
+  expect(byId.get('offer-name')?.imageMatch?.imageUrl).toBe(kawaUrl);
+  expect(byId.get('offer-placeholder')?.imageMatch).toEqual({
+    status: 'placeholder',
+    method: 'none',
+    score: 0,
+    imageUrl: null,
+    imagePath: null,
+    source: null,
+  });
+
+  const storedEanImage = await getOfferImage(db, 'offer-ean');
+  expect(storedEanImage?.contentType).toBe('image/jpeg');
+  expect(storedEanImage?.data).toEqual(eanBytes);
+  expect(await getOfferImage(db, 'offer-placeholder')).toBeNull();
+
+  // Re-matching after downloading the missing image upgrades placeholder -> direct without duplicates.
+  const riceUrl = 'https://imgproxy.blix.pl/not-downloaded.jpg';
+  await saveProductImage(db, {
+    url: riceUrl,
+    contentType: 'image/png',
+    data: Buffer.from([9, 10]),
+  });
+  const secondRun = await matchAndSaveOfferImages(db);
+  expect(secondRun.matched).toBe(4);
+  expect(secondRun.placeholder).toBe(0);
+  expect(await actual.select().from(schema.offerImageMatches)).toHaveLength(4);
 });

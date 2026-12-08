@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { OfferImageMatchSchema } from './imageMatching.js';
 
 export const StoreSchema = z.enum(['biedronka', 'lidl']);
 export type Store = z.infer<typeof StoreSchema>;
@@ -61,6 +62,9 @@ export const SourceOfferSchema = OfferSchema.omit({ pricePromo: true, requiresAp
   ocrStale: z.boolean().default(false),
   recheckDue: z.boolean().default(false),
   checkedAt: z.number().nullable().optional(),
+  ean: z.string().optional(),
+  brand: z.string().optional(),
+  imageMatch: OfferImageMatchSchema.optional(),
 });
 export type SourceOffer = z.infer<typeof SourceOfferSchema>;
 
@@ -160,3 +164,4 @@ export function warsawDate(now = new Date()): string {
 }
 
 export * from './promotionDates.js';
+export * from './imageMatching.js';
