@@ -96,3 +96,27 @@ test('healthcheck checks the database and recovers after a failure', async () =>
     await app.close();
   }
 });
+
+test('serves matched offer image bytes and returns 404 when missing', async () => {
+  const imageBytes = Buffer.from([137, 80, 78, 71]);
+  const app = await buildApp(
+    async (filters) => ({ items: [], total: 0, filters }),
+    async () => {},
+    false,
+    async (offerId) =>
+      offerId === 'offer-1' ? { contentType: 'image/png', data: imageBytes } : null,
+  );
+  try {
+    const hit = await app.inject('/api/offers/offer-1/image');
+    assert.equal(hit.statusCode, 200);
+    assert.equal(hit.headers['content-type'], 'image/png');
+    assert.equal(hit.headers['cache-control'], 'public, max-age=86400');
+    assert.deepEqual(hit.rawPayload, imageBytes);
+
+    const miss = await app.inject('/api/offers/offer-missing/image');
+    assert.equal(miss.statusCode, 404);
+    assert.deepEqual(miss.json(), { error: 'Image not found' });
+  } finally {
+    await app.close();
+  }
+});

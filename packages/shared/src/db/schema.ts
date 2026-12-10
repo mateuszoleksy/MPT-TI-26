@@ -63,4 +63,27 @@ export const productImages = pgTable('product_images', {
   })
     .defaultNow()
     .notNull(),
+  source: text('source').default('blix').notNull(),
+  ean: text('ean'),
+  productName: text('product_name'),
+  brand: text('brand'),
 });
+
+export const offerImageMatches = pgTable(
+  'offer_image_matches',
+  {
+    offerId: text('offer_id')
+      .primaryKey()
+      .references(() => offerCandidates.id, { onDelete: 'cascade' }),
+    imageUrl: text('image_url').references(() => productImages.url),
+    status: text('status').notNull(),
+    matchMethod: text('match_method').notNull(),
+    matchScore: doublePrecision('match_score').notNull(),
+    matchedAt: timestamp('matched_at', {
+      withTimezone: true,
+    })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [index('offer_image_matches_status_idx').on(table.status)],
+);

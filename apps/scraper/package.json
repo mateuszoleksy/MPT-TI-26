@@ -12,7 +12,8 @@
     "test": "vitest run src --testTimeout=15000",
     "offers:blix": "node --env-file-if-exists=../../.env --max-http-header-size=65536 --import tsx src/offers-blix.ts",
     "offers:conditions": "node --env-file-if-exists=../../.env --max-http-header-size=65536 --import tsx src/offers-conditions.ts",
-    "offers:images": "node --env-file-if-exists=../../.env --import tsx src/offers-images.ts"
+    "offers:images": "node --env-file-if-exists=../../.env --import tsx src/offers-images.ts",
+    "offers:match-images": "node --env-file-if-exists=../../.env --import tsx src/offers-match-images.ts"
   },
   "dependencies": {
     "@promo/shared": "0.1.0",
