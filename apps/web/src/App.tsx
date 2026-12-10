@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { detectedConditionLabels, warsawDate, type SourceOffer as Offer } from '@promo/shared';
 import { PromotionValidity } from './components/PromotionValidity';
+import { OfferImage } from './components/OfferImage';
 
 function formatPrice(value: number): string {
   return value.toFixed(2).replace('.', ',') + ' zł';
@@ -307,6 +308,7 @@ export function App() {
             return (
               <div key={o.id} className="col">
                 <div className="card h-100">
+                  <OfferImage key={o.imageMatch?.imagePath ?? o.imageUrl} offer={o} />
                   <div className="card-body d-flex flex-column">
                     <span
                       className="badge align-self-start mb-2"
