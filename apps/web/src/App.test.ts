@@ -79,6 +79,42 @@ test('renders source prices and detected conditions with a warning', () => {
   assert.ok(html.includes('200'));
   assert.ok(html.includes('<s>6,99 zł</s>'));
   assert.ok(html.includes(item.sourceUrl));
+  assert.ok(html.includes('Brak zdjęcia'));
+
+  // Matched image from our API wins over the Blix link and loads lazily.
+  client.setQueryData(queryKey, {
+    items: [
+      {
+        ...item,
+        imageUrl: 'https://imgproxy.blix.pl/product.jpg',
+        imageMatch: {
+          status: 'matched',
+          method: 'direct',
+          score: 1,
+          imageUrl: 'https://imgproxy.blix.pl/product.jpg',
+          imagePath: '/api/offers/a/image',
+        },
+      },
+    ],
+    total: 1,
+  });
+
+  const withImage = renderApp(client);
+
+  assert.ok(withImage.includes('src="/api/offers/a/image"'));
+  assert.ok(withImage.includes('loading="lazy"'));
+  assert.ok(withImage.includes('alt="Test product"'));
+  assert.ok(!withImage.includes('Brak zdjęcia'));
+
+  // Only the Blix link, no match yet.
+  client.setQueryData(queryKey, {
+    items: [{ ...item, imageUrl: 'https://imgproxy.blix.pl/product.jpg' }],
+    total: 1,
+  });
+
+  assert.ok(renderApp(client).includes('src="https://imgproxy.blix.pl/product.jpg"'));
+
+  client.setQueryData(queryKey, { items: [item], total: 25 });
 
   // Verify that cached data remains visible after an API error.
   client
