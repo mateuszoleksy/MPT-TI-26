@@ -152,7 +152,7 @@ export async function listSourceOffers(db: Database, filters: OfferFilters, now 
   else clauses.push(lte(table.validFrom, warsawDate(now)), gte(table.validTo, warsawDate(now)));
   if (filters.excludeAppOnly)
     clauses.push(
-      sql`${table.payload}->>'requiresApp' = 'false' AND ${table.payload}->>'stale' = 'false'`,
+      sql`(${table.payload}->>'requiresApp' = 'false' OR (${table.payload}->>'checkedAt' IS NOT NULL AND coalesce(${table.payload}->>'requiresApp', ${table.payload}->'promotion'->'requiresApp'->>'value', 'false') <> 'true' AND ${table.payload}->'promotion'->'loyalty'->>'value' IS NULL)) AND ${table.payload}->>'stale' = 'false'`,
     );
   if (filters.minDiscount !== undefined) clauses.push(sql`false`);
   const where = and(...clauses);

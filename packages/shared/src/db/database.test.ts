@@ -176,6 +176,51 @@ test('does not treat unknown or stale requirements as app-free', async () => {
   expect((await listSourceOffers(db, filters({ excludeAppOnly: 'false' }))).total).toBe(3);
 });
 
+test('treats OCR-checked offers without app or loyalty requirement as app-free', async () => {
+  await saveSourceOffers(
+    db,
+    [
+      {
+        ...row('checked-free'),
+        checkedAt: 1_700_000_000_000,
+        promotion: {
+          requiresApp: { value: null },
+          loyalty: { value: null },
+        },
+      },
+      {
+        ...row('checked-loyalty'),
+        checkedAt: 1_700_000_000_000,
+        promotion: {
+          requiresApp: { value: null },
+          loyalty: { value: 'card-or-app' },
+        },
+      },
+      {
+        ...row('checked-app'),
+        checkedAt: 1_700_000_000_000,
+        promotion: {
+          requiresApp: { value: true },
+          loyalty: { value: null },
+        },
+      },
+      {
+        ...row('checked-stale'),
+        checkedAt: 1_700_000_000_000,
+        stale: true,
+        promotion: {
+          requiresApp: { value: false },
+          loyalty: { value: null },
+        },
+      },
+    ],
+    { failures: [], pending: 0 },
+  );
+  expect(
+    (await listSourceOffers(db, filters({ excludeAppOnly: 'true' }))).items.map((item) => item.id),
+  ).toEqual(['checked-free']);
+});
+
 test('preserves existing data when validation fails', async () => {
   await saveSourceOffers(db, [row('a')], { failures: [], pending: 0 });
   await expect(
