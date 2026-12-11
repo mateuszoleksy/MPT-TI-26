@@ -118,6 +118,78 @@ describe('matchOfferImage', () => {
     });
   });
 
+  describe('golden image matching regression dataset', () => {
+    const candidates: ImageCandidateRecord[] = [
+      {
+        url: 'https://imgproxy.blix.pl/maslo-mlekovita-200.jpg',
+        source: 'blix',
+        ean: '5901234567890',
+        name: 'Masło ekstra Mlekovita 200 g',
+        brand: 'Mlekovita',
+      },
+      {
+        url: 'https://imgproxy.blix.pl/maslo-mlekovita-450.jpg',
+        source: 'blix',
+        ean: '5901234567891',
+        name: 'Masło ekstra Mlekovita 450 g',
+        brand: 'Mlekovita',
+      },
+      {
+        url: 'https://imgproxy.blix.pl/mleko-laciate.jpg',
+        source: 'blix',
+        name: 'Mleko UHT Łaciate 3,2% 1 l',
+        brand: 'Łaciate',
+      },
+      {
+        url: 'https://imgproxy.blix.pl/karma-ryz.jpg',
+        source: 'blix',
+        name: 'Karma dla psa z ryżem i kurczakiem 3 kg',
+        brand: 'Pedigree',
+      },
+    ];
+
+    const cases = [
+      {
+        description: 'the exact 200 g package is selected by EAN',
+        offer: { id: 'butter-200', name: 'Masło ekstra Mlekovita', ean: '5901234567890' },
+        expectedMethod: 'ean',
+        expectedUrl: 'https://imgproxy.blix.pl/maslo-mlekovita-200.jpg',
+      },
+      {
+        description: 'a different package size selects its own EAN image',
+        offer: {
+          id: 'butter-450',
+          name: 'Masło ekstra Mlekovita 450 g',
+          ean: '5901234567891',
+        },
+        expectedMethod: 'ean',
+        expectedUrl: 'https://imgproxy.blix.pl/maslo-mlekovita-450.jpg',
+      },
+      {
+        description: 'Polish diacritics and letter case do not change a name-and-brand match',
+        offer: { id: 'milk-case', name: 'MLEKO UHT ŁACIATE 2% 2 l', brand: 'łaciate' },
+        expectedMethod: 'name_brand',
+        expectedUrl: 'https://imgproxy.blix.pl/mleko-laciate.jpg',
+      },
+      {
+        description: 'a shared ingredient does not match an unrelated product',
+        offer: { id: 'rice', name: 'Ryż biały 1 kg' },
+        expectedMethod: 'none',
+        expectedUrl: null,
+      },
+    ] as const;
+
+    test.each(cases)('$description', ({ offer, expectedMethod, expectedUrl }) => {
+      const result = matchOfferImage(offer, candidates);
+
+      expect(result.method).toBe(expectedMethod);
+      expect(result.imageUrl).toBe(expectedUrl);
+      expect(result.status).toBe(expectedUrl ? 'matched' : 'placeholder');
+      if (expectedUrl) expect(result.score).toBeGreaterThanOrEqual(0.8);
+      else expect(result.score).toBe(0);
+    });
+  });
+
   test('matches by normalized Polish name, inflection and brand when imageUrl is not downloaded', () => {
     const match = matchOfferImage(
       {
