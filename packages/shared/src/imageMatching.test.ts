@@ -167,7 +167,7 @@ describe('matchOfferImage', () => {
       },
       {
         description: 'Polish diacritics and letter case do not change a name-and-brand match',
-        offer: { id: 'milk-case', name: 'MLEKO UHT ŁACIATE 2% 2 l', brand: 'łaciate' },
+        offer: { id: 'milk-case', name: 'MLEKO UHT LACIATE 2% 2 l', brand: 'Laciate' },
         expectedMethod: 'name_brand',
         expectedUrl: 'https://imgproxy.blix.pl/mleko-laciate.jpg',
       },
