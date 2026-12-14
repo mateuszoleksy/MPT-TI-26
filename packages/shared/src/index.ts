@@ -165,3 +165,4 @@ export function warsawDate(now = new Date()): string {
 
 export * from './promotionDates.js';
 export * from './imageMatching.js';
+export * from './auth.js';
