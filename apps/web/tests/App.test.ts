@@ -5,7 +5,7 @@ import { renderToString } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { JSDOM } from 'jsdom';
 import { SourceOfferSchema, warsawDate } from '@promo/shared';
-import { App } from './App.js';
+import { App } from '../src/App.js';
 
 // The application includes activeOn in every API query.
 // Preserve the exact parameter order used by App.tsx.

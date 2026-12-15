@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { JSDOM } from 'jsdom';
 import { expect, test, vi } from 'vitest';
 import { SHOPPING_LIST_STORAGE_KEY } from '@promo/shared';
-import { useShoppingList } from './useShoppingList.js';
+import { useShoppingList } from '../src/hooks/useShoppingList.js';
 
 test('hydrates persisted items, reacts to operations, and persists updates', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' });

@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { detectedConditionLabels, warsawDate, type SourceOffer as Offer } from '@promo/shared';
 import { PromotionValidity } from './components/PromotionValidity';
 import { OfferImage } from './components/OfferImage';
+import { useShoppingList } from './hooks/useShoppingList';
+import './shopping-list.css';
 
 function formatPrice(value: number): string {
   return value.toFixed(2).replace('.', ',') + ' zł';
@@ -23,6 +25,8 @@ function initialDate(): string {
 }
 
 export function App() {
+  const shoppingList = useShoppingList();
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [search, setSearch] = useState(() => urlParams().get('q') ?? '');
   const [debouncedSearch, setDebouncedSearch] = useState(search);
 
@@ -108,6 +112,15 @@ export function App() {
   const total = data?.total ?? 0;
   const lastPage = page * 24 >= total;
 
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDrawerOpen(false);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [drawerOpen]);
+
   return (
     <>
       <nav className="navbar bg-white border-bottom mb-4">
@@ -116,6 +129,30 @@ export function App() {
           <span className="text-body-secondary small d-none d-md-inline">
             Promocje z Biedronki i Lidla w jednym miejscu
           </span>
+          <button
+            type="button"
+            className="btn btn-outline-success shopping-trigger"
+            aria-label={`Otwórz listę zakupów (${shoppingList.totalQuantity})`}
+            onClick={() => setDrawerOpen(true)}
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              aria-hidden="true"
+            >
+              <path d="M3 4h2l2.2 11.2a2 2 0 0 0 2 1.6h8.6a2 2 0 0 0 1.9-1.4L22 8H6" />
+              <circle cx="10" cy="21" r="1" />
+              <circle cx="18" cy="21" r="1" />
+            </svg>
+            <span className="d-none d-sm-inline">Lista zakupów</span>
+            <span className="shopping-count" aria-live="polite">
+              {shoppingList.totalQuantity}
+            </span>
+          </button>
         </div>
       </nav>
 
@@ -290,6 +327,8 @@ export function App() {
         <div className="row row-cols-1 row-cols-sm-2 row-cols-lg-3 row-cols-xl-4 g-3">
           {offers.map((o) => {
             const labels = detectedConditionLabels(o);
+            const quantity =
+              shoppingList.items.find((item) => item.offerId === o.id)?.quantity ?? 0;
 
             const priceSuffix = o.priceQuantity
               ? ` / ${new Intl.NumberFormat('pl-PL').format(
@@ -308,7 +347,50 @@ export function App() {
             return (
               <div key={o.id} className="col">
                 <div className="card h-100">
-                  <OfferImage key={o.imageMatch?.imagePath ?? o.imageUrl} offer={o} />
+                  <div className="shopping-offer-image">
+                    <OfferImage key={o.imageMatch?.imagePath ?? o.imageUrl} offer={o} />
+                    <button
+                      type="button"
+                      className={`shopping-add-icon ${quantity ? 'is-added' : ''}`}
+                      aria-label={
+                        quantity
+                          ? `Dodaj do listy: ${o.name}, na liście ${quantity}`
+                          : `Dodaj do listy: ${o.name}`
+                      }
+                      title={
+                        quantity ? `Na liście: ${quantity}. Dodaj kolejną sztukę` : 'Dodaj do listy'
+                      }
+                      onClick={() =>
+                        shoppingList.addItem({
+                          offerId: o.id,
+                          name: o.name,
+                          store: o.store,
+                          pricePromo: o.reportedPrice,
+                          priceRegular: o.priceRegular,
+                          pricePrevious: o.pricePrevious ?? null,
+                          unit: o.unit,
+                          unitQuantity: o.unitQuantity,
+                          imageUrl: o.imageUrl,
+                          validFrom: o.validFrom,
+                          validTo: o.validTo,
+                        })
+                      }
+                    >
+                      <svg
+                        width="21"
+                        height="21"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M12 5v14M5 12h14" />
+                      </svg>
+                      {quantity > 0 && <span className="shopping-add-count">{quantity}</span>}
+                    </button>
+                  </div>
                   <div className="card-body d-flex flex-column">
                     <span
                       className="badge align-self-start mb-2"
@@ -426,6 +508,154 @@ export function App() {
           </ul>
         </nav>
       </main>
+      <ShoppingListDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        list={shoppingList}
+      />
+    </>
+  );
+}
+
+type ShoppingList = ReturnType<typeof useShoppingList>;
+function ShoppingListDrawer({
+  open,
+  onClose,
+  list,
+}: {
+  open: boolean;
+  onClose: () => void;
+  list: ShoppingList;
+}) {
+  return (
+    <>
+      <div
+        className={`shopping-backdrop ${open ? 'is-open' : ''}`}
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <aside
+        className={`shopping-drawer ${open ? 'is-open' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Twoja lista zakupów"
+        aria-hidden={!open}
+      >
+        <header className="shopping-drawer-header">
+          <div>
+            <h2>Twoja lista zakupów</h2>
+            <p>
+              {list.items.length} {list.items.length === 1 ? 'pozycja' : 'pozycji'} ·{' '}
+              {list.totalQuantity} szt.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn-close"
+            aria-label="Zamknij listę zakupów"
+            onClick={onClose}
+          />
+        </header>
+        {list.storageError && (
+          <div className="alert alert-warning mx-3 py-2 small" role="status">
+            Lista nie może zostać zapisana w tej przeglądarce.
+          </div>
+        )}
+        <div className="shopping-drawer-content">
+          {list.items.length === 0 ? (
+            <div className="shopping-empty">
+              <div className="empty-cart">
+                <svg
+                  width="42"
+                  height="42"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  aria-hidden="true"
+                >
+                  <path d="M3 4h2l2.2 11.2a2 2 0 0 0 2 1.6h8.6a2 2 0 0 0 1.9-1.4L22 8H6" />
+                  <circle cx="10" cy="21" r="1" />
+                  <circle cx="18" cy="21" r="1" />
+                </svg>
+              </div>
+              <h3>Twoja lista zakupów jest pusta</h3>
+              <p>Kliknij „Dodaj do listy” przy wybranej promocji, aby zaplanować zakupy.</p>
+            </div>
+          ) : (
+            list.items.map((item) => (
+              <article className="shopping-item" key={item.offerId}>
+                <div className="shopping-item-image">
+                  <OfferImage
+                    offer={{ name: item.name, imageUrl: item.imageUrl, imageMatch: undefined }}
+                  />
+                </div>
+                <div className="shopping-item-details">
+                  <span
+                    className={`badge ${item.store === 'lidl' ? 'text-bg-primary' : 'text-bg-danger'}`}
+                  >
+                    {item.store === 'lidl' ? 'Lidl' : 'Biedronka'}
+                  </span>
+                  <h3>{item.name}</h3>
+                  <strong>
+                    {formatPrice(item.pricePromo)} <small>/ szt.</small>
+                  </strong>
+                  <div className="quantity-control">
+                    <button
+                      type="button"
+                      aria-label={`Zmniejsz ilość: ${item.name}`}
+                      onClick={() => list.incrementQuantity(item.offerId, -1)}
+                    >
+                      −
+                    </button>
+                    <span aria-label={`Ilość: ${item.quantity}`}>{item.quantity}</span>
+                    <button
+                      type="button"
+                      aria-label={`Zwiększ ilość: ${item.name}`}
+                      onClick={() => list.incrementQuantity(item.offerId, 1)}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-light text-danger shopping-remove"
+                  aria-label={`Usuń: ${item.name}`}
+                  onClick={() => list.removeItem(item.offerId)}
+                >
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    aria-hidden="true"
+                  >
+                    <path d="M4 7h16M10 11v6m4-6v6M5 7l1 14h12l1-14M9 7V4h6v3" />
+                  </svg>
+                </button>
+              </article>
+            ))
+          )}
+        </div>
+        {list.items.length > 0 && (
+          <footer className="shopping-drawer-footer">
+            <span>
+              Szacunkowa suma{' '}
+              <strong>
+                {formatPrice(
+                  list.items.reduce((sum, item) => sum + item.pricePromo * item.quantity, 0),
+                )}
+              </strong>
+            </span>
+            <button type="button" className="btn btn-outline-danger" onClick={list.clear}>
+              Wyczyść listę
+            </button>
+          </footer>
+        )}
+      </aside>
     </>
   );
 }
