@@ -607,3 +607,80 @@ test('matches product images by EAN, direct URL, and name+brand with placeholder
   expect(secondRun.placeholder).toBe(0);
   expect(await actual.select().from(schema.offerImageMatches)).toHaveLength(4);
 });
+
+test('ranks product name matches ahead of modifier names and description matches in SQL search', async () => {
+  await saveSourceOffers(db, [
+    { ...row('desc', 'lidl', 3.49, 'Sos słodko-kwaśny'), conditions: 'Idealny do ryżu' },
+    row('modifier', 'lidl', 4.99, 'Wafle z ryżem'),
+    row('exact', 'lidl', 5.49, 'Ryż biały 1kg'),
+  ]);
+
+  const defaultResult = await listSourceOffers(db, filters({ q: 'ryz' }));
+  expect(defaultResult.items.map((item) => item.id)).toEqual(['exact', 'modifier', 'desc']);
+
+  const relevanceResult = await listSourceOffers(db, filters({ q: 'ryż', sort: 'relevance' }));
+  expect(relevanceResult.items.map((item) => item.id)).toEqual(['exact', 'modifier', 'desc']);
+});
+
+test('excludes non-food categories for food queries unless category or non-food query specifies them', async () => {
+  await saveSourceOffers(db, [
+    row('coffee', 'lidl', 19.99, 'Kawa 100% Arabica'),
+    row('gel', 'lidl', 8.99, 'Żel pod prysznic z kawą'),
+    { ...row('candle', 'lidl', 14.99, 'Świeca zapachowa kawa'), category: 'Dom i ogród' },
+  ]);
+
+  expect((await listSourceOffers(db, filters({ q: 'kawa' }))).items.map((item) => item.id)).toEqual(
+    ['coffee'],
+  );
+  expect(
+    (await listSourceOffers(db, filters({ q: 'kawa', category: ['Dom i ogród'] }))).items.map(
+      (item) => item.id,
+    ),
+  ).toEqual(['candle']);
+  expect(
+    (await listSourceOffers(db, filters({ q: 'żel pod prysznic kawa' }))).items.map(
+      (item) => item.id,
+    ),
+  ).toEqual(['gel']);
+});
+
+test('paginates search results after relevance ranking and respects price/validTo sorting', async () => {
+  await saveSourceOffers(db, [
+    { ...row('exact-dear', 'lidl', 9.99, 'Ryż biały 1kg'), validTo: '2026-11-16' },
+    { ...row('modifier-cheap', 'lidl', 2.49, 'Wafle z ryżem'), validTo: '2026-11-12' },
+    { ...row('dog-food', 'lidl', 1.99, 'Karma dla psa z ryżem'), validTo: '2026-11-11' },
+    {
+      ...row('desc-mid', 'lidl', 5.0, 'Przyprawa curry'),
+      conditions: 'Dodatek do ryżu i kurczaka',
+      validTo: '2026-11-14',
+    },
+  ]);
+
+  const page1 = await listSourceOffers(
+    db,
+    filters({ q: 'ryz', sort: 'relevance', page: 1, pageSize: 2 }),
+  );
+  expect(page1.total).toBe(3);
+  expect(page1.items.map((item) => item.id)).toEqual(['exact-dear', 'modifier-cheap']);
+
+  const page2 = await listSourceOffers(
+    db,
+    filters({ q: 'ryz', sort: 'relevance', page: 2, pageSize: 2 }),
+  );
+  expect(page2.total).toBe(3);
+  expect(page2.items.map((item) => item.id)).toEqual(['desc-mid']);
+
+  const byPrice = await listSourceOffers(db, filters({ q: 'ryz', sort: 'price' }));
+  expect(byPrice.items.map((item) => item.id)).toEqual([
+    'modifier-cheap',
+    'desc-mid',
+    'exact-dear',
+  ]);
+
+  const byValidTo = await listSourceOffers(db, filters({ q: 'ryz', sort: 'validTo' }));
+  expect(byValidTo.items.map((item) => item.id)).toEqual([
+    'modifier-cheap',
+    'desc-mid',
+    'exact-dear',
+  ]);
+});
