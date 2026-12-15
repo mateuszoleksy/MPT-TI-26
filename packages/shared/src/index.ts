@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { OfferImageMatchSchema } from './imageMatching.js';
+import { StoreSchema } from './stores.js';
 
-export const StoreSchema = z.enum(['biedronka', 'lidl']);
-export type Store = z.infer<typeof StoreSchema>;
+export { StoreSchema } from './stores.js';
+export type { Store } from './stores.js';
 
 /** A single promotion as normalized by the scraper and served by the API. */
 export const OfferSchema = z.object({
@@ -166,3 +167,4 @@ export function warsawDate(now = new Date()): string {
 export * from './promotionDates.js';
 export * from './imageMatching.js';
 export * from './auth.js';
+export * from './shoppingList.js';
