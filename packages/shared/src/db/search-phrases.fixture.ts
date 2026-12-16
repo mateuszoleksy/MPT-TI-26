@@ -109,14 +109,32 @@ export const searchPhraseCases = [
   },
   {
     query: 'ryż',
-    expectedTitles: ['Ryż biały 1kg', 'Karma dla psa z ryżem i kurczakiem'],
-    excludedTitles: ['Ser żółty gouda'],
-    description: 'fraza częściowa zachowuje bazowe zachowanie LIKE',
+    expectedTitles: ['Ryż biały 1kg'],
+    excludedTitles: ['Karma dla psa z ryżem i kurczakiem', 'Ser żółty gouda'],
+    description: 'produkt spożywczy wyklucza karmę dla zwierząt z tym składnikiem',
+  },
+  {
+    query: 'ryz',
+    expectedTitles: ['Ryż biały 1kg'],
+    excludedTitles: ['Karma dla psa z ryżem i kurczakiem'],
+    description: 'bez polskich znaków znajduje ryż i wyklucza karmę',
+  },
+  {
+    query: 'zolty',
+    expectedTitles: ['Ser żółty gouda'],
+    excludedTitles: ['Łosoś świeży filet'],
+    description: 'bez polskich znaków dopasowuje znaki diakrytyczne',
+  },
+  {
+    query: 'karma z ryżem',
+    expectedTitles: ['Karma dla psa z ryżem i kurczakiem'],
+    excludedTitles: ['Ryż biały 1kg'],
+    description: 'jawna fraza niespożywcza nie jest wykluczana',
   },
   {
     query: 'ryż biały',
     expectedTitles: ['Ryż biały 1kg'],
     excludedTitles: ['Karma dla psa z ryżem i kurczakiem'],
-    description: 'fraza wielowyrazowa jest dopasowaniem podciągu',
+    description: 'fraza wielowyrazowa dopasowuje produkt spożywczy',
   },
 ] as const;

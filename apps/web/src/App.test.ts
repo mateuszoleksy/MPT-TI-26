@@ -226,6 +226,7 @@ for (const [search, key, total] of [
     'page=2&pageSize=24&sort=validTo&q=kawa&store=lidl&maxPrice=20&excludeAppOnly=true',
     49,
   ],
+  ['?q=ryz&sort=relevance', 'page=1&pageSize=24&sort=relevance&q=ryz', 4],
   ['?q=%20%20kawa%20%20', 'page=1&pageSize=24&sort=price&q=kawa', 8],
   ['?q=%20%20%20', 'page=1&pageSize=24&sort=price', 9],
   ['?store=unknown&maxPrice=-5&sort=pricePerUnit&page=1.5', 'page=1&pageSize=24&sort=price', 7],

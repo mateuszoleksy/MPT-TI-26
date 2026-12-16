@@ -90,7 +90,7 @@ export const OfferFiltersSchema = z.object({
       z.boolean(),
     )
     .optional(),
-  sort: z.enum(['discount', 'price', 'pricePerUnit', 'validTo']).default('discount'),
+  sort: z.enum(['relevance', 'discount', 'price', 'pricePerUnit', 'validTo']).default('discount'),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(24),
 });
@@ -168,3 +168,4 @@ export * from './promotionDates.js';
 export * from './imageMatching.js';
 export * from './auth.js';
 export * from './shoppingList.js';
+export * from './search.js';
