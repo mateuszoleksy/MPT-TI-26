@@ -60,7 +60,7 @@ test('renders source prices and detected conditions with a warning', () => {
   });
 
   const client = createTestClient();
-  const queryKey = ['offers', withSelectedDate('page=1&pageSize=24&sort=price')];
+  const queryKey = ['offers', withSelectedDate('page=1&pageSize=48&sort=price')];
 
   client.setQueryData(queryKey, {
     items: [item],
@@ -223,13 +223,13 @@ test('renders source prices and detected conditions with a warning', () => {
 for (const [search, key, total] of [
   [
     '?q=kawa&store=lidl&maxPrice=20&excludeAppOnly=true&sort=validTo&page=2',
-    'page=2&pageSize=24&sort=validTo&q=kawa&store=lidl&maxPrice=20&excludeAppOnly=true',
+    'page=2&pageSize=48&sort=validTo&q=kawa&store=lidl&maxPrice=20&excludeAppOnly=true',
     49,
   ],
-  ['?q=ryz&sort=relevance', 'page=1&pageSize=24&sort=relevance&q=ryz', 4],
-  ['?q=%20%20kawa%20%20', 'page=1&pageSize=24&sort=price&q=kawa', 8],
-  ['?q=%20%20%20', 'page=1&pageSize=24&sort=price', 9],
-  ['?store=unknown&maxPrice=-5&sort=pricePerUnit&page=1.5', 'page=1&pageSize=24&sort=price', 7],
+  ['?q=ryz&sort=relevance', 'page=1&pageSize=48&sort=relevance&q=ryz', 4],
+  ['?q=%20%20kawa%20%20', 'page=1&pageSize=48&sort=relevance&q=kawa', 8],
+  ['?q=%20%20%20', 'page=1&pageSize=48&sort=price', 9],
+  ['?store=unknown&maxPrice=-5&sort=pricePerUnit&page=1.5', 'page=1&pageSize=48&sort=price', 7],
 ] as const) {
   test(`restores safe API filters from URL: ${search}`, () => {
     vi.stubGlobal('window', {
@@ -270,7 +270,7 @@ test('uses selected promotion date in API query', () => {
   const client = createTestClient();
 
   try {
-    const queryKey = ['offers', withSelectedDate('page=1&pageSize=24&sort=price', selectedDate)];
+    const queryKey = ['offers', withSelectedDate('page=1&pageSize=48&sort=price', selectedDate)];
 
     client.setQueryData(queryKey, {
       items: [],
@@ -280,18 +280,20 @@ test('uses selected promotion date in API query', () => {
     const html = renderApp(client).replace(/<!--.*?-->/g, '');
 
     assert.ok(html.includes('Znaleziono: 3'));
-    assert.ok(html.includes('value="2026-11-11"'));
+    assert.ok(html.includes(`Data: ${selectedDate}`));
   } finally {
     client.clear();
     vi.unstubAllGlobals();
   }
 });
 
-test('keeps search input focused while typing and debounces API and URL updates', async () => {
+test('keeps search modal input focused and applies its draft on submit', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: 'http://localhost/',
   });
-  const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+  const fetchMock = vi.fn(
+    (_url: RequestInfo | URL, _options?: RequestInit) => new Promise<Response>(() => {}),
+  );
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
@@ -312,9 +314,11 @@ test('keeps search input focused while typing and debounces API and URL updates'
       root.render(createElement(QueryClientProvider, { client }, createElement(App)));
     });
 
-    const input = container.querySelector<HTMLInputElement>(
-      'input[placeholder="Szukaj, np. kawa"]',
+    const trigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Szukaj promocji (Ctrl+K)"]',
     )!;
+    await act(async () => trigger.click());
+    const input = container.querySelector<HTMLInputElement>('input[placeholder="Czego szukasz?"]')!;
     await act(async () => {
       input.focus();
       for (const value of ['k', 'ka', 'kaw', 'kawa']) {
@@ -327,18 +331,15 @@ test('keeps search input focused while typing and debounces API and URL updates'
     });
 
     assert.equal(dom.window.document.activeElement, input);
-    assert.equal(container.querySelector('input[placeholder="Szukaj, np. kawa"]'), input);
+    assert.equal(container.querySelector('input[placeholder="Czego szukasz?"]'), input);
     assert.equal(fetchMock.mock.calls.length, 1);
     assert.equal(dom.window.location.search, '');
 
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 350));
-    });
-
-    assert.equal(dom.window.document.activeElement, input);
-    assert.equal(container.querySelector('input[placeholder="Szukaj, np. kawa"]'), input);
+    const submit = container.querySelector<HTMLButtonElement>('.modal-show-results')!;
+    await act(async () => submit.click());
     assert.equal(fetchMock.mock.calls.length, 2);
-    assert.equal(dom.window.location.search, '?q=kawa');
+    assert.equal(fetchMock.mock.calls[0][1]?.signal?.aborted, true);
+    assert.equal(dom.window.location.search, '?q=kawa&sort=relevance');
     assert.equal(dom.window.location.pathname, '/');
   } finally {
     const cleanup = unmount;

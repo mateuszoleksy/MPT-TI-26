@@ -22,6 +22,20 @@
       "when": 1796754000000,
       "tag": "0002_offer_image_matches",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797628800000,
+      "tag": "0003_offer_search_trgm",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797628801000,
+      "tag": "0004_offer_name_trgm",
+      "breakpoints": true
     }
   ]
 }
