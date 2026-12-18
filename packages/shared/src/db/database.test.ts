@@ -435,7 +435,7 @@ test('keeps different variants, quantities, terms, dates and incomplete offers s
     { promotion: { conflicts: ['multiBuy'] } },
   ];
   await saveSourceOffers(db, [a, ...variants.map((v, i) => ({ ...a, ...v, id: `b${i}` }))]);
-  expect((await listSourceOffers(db, filters())).total).toBe(3);
+  expect((await listSourceOffers(db, filters())).total).toBe(9);
 });
 
 test('groups matching offers across leaflets while retaining every occurrence', async () => {
@@ -695,13 +695,16 @@ test('ranks ser as the main product ahead of products with cheese as an ingredie
 });
 
 test('deduplicates offers by product, store, price, and validity while preserving the best OCR data', async () => {
-  const basic = row('croissant-basic', 'biedronka', 1.49, 'Rogalik croissant');
-  const detailed = {
-    ...row('croissant-detailed', 'biedronka', 1.49, 'Rogalik croissant'),
+  const basic = {
+    ...row('croissant-basic', 'biedronka', 1.49, 'Rogalik croissant'),
     conditions: 'Z aplikacją Moja Biedronka',
-    priceRegular: 1.79,
     unit: 'g',
     unitQuantity: 60,
+  };
+  const detailed = {
+    ...basic,
+    id: 'croissant-detailed',
+    priceRegular: 1.79,
   };
   await saveSourceOffers(db, [basic, detailed]);
   const result = await listSourceOffers(db, filters());
@@ -720,4 +723,81 @@ test('filters offers by a quick shopping category', async () => {
   ]);
   const result = await listSourceOffers(db, filters({ quickCategory: 'student' }));
   expect(result.items.map((item) => item.id)).toEqual(['pizza']);
+});
+
+test('combines text and quick-category filters and excludes non-food category matches', async () => {
+  await saveSourceOffers(db, [
+    row('yogurt', 'lidl', 2.99, 'Jogurt naturalny'),
+    row('dog-yogurt', 'lidl', 5.99, 'Karma dla psa o smaku jogurtu naturalnego'),
+    row('pizza', 'lidl', 4.99, 'Pizza margherita'),
+  ]);
+
+  const combined = await listSourceOffers(db, filters({ q: 'jogurt', quickCategory: 'healthy' }));
+  expect(combined.items.map((item) => item.id)).toEqual(['yogurt']);
+
+  const conflicting = await listSourceOffers(db, filters({ q: 'pizza', quickCategory: 'healthy' }));
+  expect(conflicting.items).toEqual([]);
+});
+
+test('keeps offers with different package, promotion conditions, or app requirement separate', async () => {
+  const base = {
+    ...row('base', 'lidl', 2.99, 'Jogurt naturalny'),
+    unit: 'g',
+    unitQuantity: 400,
+    conditions: 'Przy zakupie 1 sztuki',
+    offerKind: 'price-reduction' as const,
+    requiresApp: false,
+    promotion: {
+      multiBuy: { value: { kind: 'quantity-discount', quantity: 1, percent: 10 } },
+    },
+  };
+  await saveSourceOffers(db, [
+    base,
+    { ...base, id: 'same-duplicate', pageNumber: 2 },
+    { ...base, id: 'different-unit', unit: 'ml' },
+    { ...base, id: 'different-package-size', productDetails: { packageSize: { value: '500 g' } } },
+    { ...base, id: 'different-condition', conditions: 'Przy zakupie 2 sztuk' },
+    {
+      ...base,
+      id: 'different-min-quantity',
+      promotion: { multiBuy: { value: { kind: 'quantity-discount', quantity: 2, percent: 10 } } },
+    },
+    { ...base, id: 'different-offer-kind', offerKind: 'unknown' },
+    { ...base, id: 'requires-app', requiresApp: true },
+  ]);
+
+  const result = await listSourceOffers(db, filters());
+  expect(result.total).toBe(7);
+  expect(result.items.find((item) => item.id === 'base')?.sources).toHaveLength(2);
+});
+
+test('maps a deduplicated image using the offer ID that owns the image match', async () => {
+  const shared = {
+    ...row('image-basic', 'lidl', 2.99, 'Jogurt naturalny'),
+    unit: 'g',
+    unitQuantity: 400,
+    conditions: 'Cena promocyjna',
+  };
+  await saveSourceOffers(db, [
+    shared,
+    { ...shared, id: 'image-detailed', priceRegular: 3.99, pageNumber: 2 },
+  ]);
+  const imageUrl = 'https://imgproxy.blix.pl/jogurt.jpg';
+  await saveProductImage(db, {
+    url: imageUrl,
+    contentType: 'image/jpeg',
+    data: Buffer.from('image'),
+  });
+  await actual.insert(schema.offerImageMatches).values({
+    offerId: 'image-basic',
+    imageUrl,
+    status: 'matched',
+    matchMethod: 'direct',
+    matchScore: 1,
+  });
+
+  const [offer] = (await listSourceOffers(db, filters())).items;
+  expect(offer.id).toBe('image-detailed');
+  expect(offer.imageMatch?.imagePath).toBe('/api/offers/image-basic/image');
+  expect(await getOfferImage(db, 'image-basic')).not.toBeNull();
 });

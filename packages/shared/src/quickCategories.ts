@@ -1,6 +1,7 @@
 import {
   foldPolishText,
   filterAndRankOffers,
+  classifyNonFoodOffer,
   scoreOfferRelevance,
   type NonFoodCategory,
   type SearchableOffer,
@@ -73,10 +74,13 @@ export function rankOffersForQuickCategory<T extends SearchableOffer>(
   if (!definition) return [];
   const ranked: { offer: T; score: number; nonFoodCategory: NonFoodCategory | null }[] = [];
   for (const offer of offers) {
+    const nonFoodCategory = classifyNonFoodOffer(offer);
+    if (nonFoodCategory) continue;
+
     for (const keyword of definition.keywords) {
       const score = scoreOfferRelevance(offer, keyword);
       if (score > 0) {
-        ranked.push({ offer, score, nonFoodCategory: null });
+        ranked.push({ offer, score, nonFoodCategory });
         break;
       }
     }

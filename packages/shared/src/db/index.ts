@@ -152,14 +152,17 @@ export async function saveSourceOffers(
   return rows.length;
 }
 
-function mapOfferRow(row: { payload: SourceOffer; imageMatch: OfferImageMatch | null }) {
+function mapOfferRow(
+  row: { payload: SourceOffer; imageMatch: OfferImageMatch | null },
+  imageOfferId = row.payload.id,
+) {
   const item = SourceOfferSchema.parse(row.payload);
   if (row.imageMatch) {
     item.imageMatch = OfferImageMatchSchema.parse({
       ...row.imageMatch,
       imagePath:
         row.imageMatch.status === 'matched'
-          ? `/api/offers/${encodeURIComponent(item.id)}/image`
+          ? `/api/offers/${encodeURIComponent(imageOfferId)}/image`
           : null,
     });
   }
@@ -226,7 +229,18 @@ export async function listSourceOffers(db: Database, filters: OfferFilters, now 
     }
   }
   const where = and(...clauses);
-  const groupKey = sql`concat_ws('|', ${table.store}, regexp_replace(translate(lower(trim(${table.name})), 'ąćęłńóśźż', 'acelnoszz'), '\\s+', ' ', 'g'), ${table.reportedPrice}::text, ${table.validFrom}, ${table.validTo})`;
+  const packageUnit = sql`translate(lower(trim(coalesce(${table.payload}->>'unit', ${table.payload}->'assortment'->>'unit', ${table.payload}->'productDetails'->'quantity'->'value'->>'unit', ''))), 'ąćęłńóśźż', 'acelnoszz')`;
+  const packageQuantity = sql`coalesce(${table.payload}->>'unitQuantity', ${table.payload}->'assortment'->>'amount', ${table.payload}->'productDetails'->'quantity'->'value'->>'amount', '')`;
+  const priceQuantityUnit = sql`coalesce(${table.payload}->'priceQuantity'->>'unit', '')`;
+  const priceQuantityAmount = sql`coalesce(${table.payload}->'priceQuantity'->>'amount', '')`;
+  const packageSize = sql`translate(lower(regexp_replace(trim(coalesce(${table.payload}->'productDetails'->'packageSize'->>'value', ${table.payload}->'productDetails'->>'packageSize', '')), '\\s+', ' ', 'g')), 'ąćęłńóśźż', 'acelnoszz')`;
+  const normalizedConditions = sql`translate(lower(regexp_replace(trim(coalesce(${table.payload}->>'conditions', '')), '\\s+', ' ', 'g')), 'ąćęłńóśźż', 'acelnoszz')`;
+  const minQuantity = sql`coalesce(${table.payload}->'promotion'->'multiBuy'->'value'->>'quantity', ${table.payload}->'promotion'->'multiBuy'->'value'->>'minQuantity', ${table.payload}->'promotion'->'minQuantity'->>'value', '')`;
+  const multiBuyKind = sql`coalesce(${table.payload}->'promotion'->'multiBuy'->'value'->>'kind', '')`;
+  const multiBuyPercent = sql`coalesce(${table.payload}->'promotion'->'multiBuy'->'value'->>'percent', '')`;
+  const promotionConflicts = sql`coalesce((${table.payload}->'promotion'->'conflicts')::text, '')`;
+  const requiresApp = sql`coalesce(${table.payload}->>'requiresApp', ${table.payload}->'promotion'->'requiresApp'->>'value', 'unknown')`;
+  const groupKey = sql`concat_ws('|', ${table.store}, regexp_replace(translate(lower(trim(${table.name})), 'ąćęłńóśźż', 'acelnoszz'), '\\s+', ' ', 'g'), ${table.reportedPrice}::text, ${table.validFrom}, ${table.validTo}, ${packageUnit}, ${packageQuantity}, ${priceQuantityUnit}, ${priceQuantityAmount}, ${packageSize}, coalesce(${table.payload}->>'offerKind', 'unknown'), ${normalizedConditions}, ${minQuantity}, ${multiBuyKind}, ${multiBuyPercent}, ${promotionConflicts}, ${requiresApp})`;
   const grouped = db
     .select({
       payload:
@@ -289,7 +303,7 @@ export async function listSourceOffers(db: Database, filters: OfferFilters, now 
                 source: bestMatch.source,
               }) as OfferImageMatch)
             : null;
-          return mapOfferRow({ payload, imageMatch });
+          return mapOfferRow({ payload, imageMatch }, bestMatch?.offerId ?? payload.id);
         });
       };
 
@@ -316,19 +330,21 @@ export async function listSourceOffers(db: Database, filters: OfferFilters, now 
           productDetails: row.payload.productDetails,
           row,
         }));
-        let ranked = filters.q
+        const queryRanked = filters.q
           ? filterAndRankOffers(searchableRows, filters.q, {
               allowNonFood: Boolean(filters.category?.length),
             })
           : rankOffersForQuickCategory(searchableRows, filters.quickCategory!);
-        if (filters.quickCategory && filters.q) {
-          const matchingIds = new Set(
-            rankOffersForQuickCategory(searchableRows, filters.quickCategory).map(
-              (entry) => entry.offer.id,
-            ),
-          );
-          ranked = ranked.filter((entry) => matchingIds.has(entry.offer.id));
-        }
+        const categoryMatches = filters.quickCategory
+          ? new Set(
+              rankOffersForQuickCategory(searchableRows, filters.quickCategory).map(
+                (entry) => entry.offer.id,
+              ),
+            )
+          : null;
+        const ranked = categoryMatches
+          ? queryRanked.filter((entry) => categoryMatches.has(entry.offer.id))
+          : queryRanked;
 
         const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
         const updatedAtMs = (entry: (typeof ranked)[number]) =>

@@ -40,4 +40,17 @@ describe('shopping result helpers', () => {
       ).map((entry) => entry.offer.id),
     ).toEqual(['4']);
   });
+
+  it('excludes non-food products even when their names contain category keywords', () => {
+    expect(
+      rankOffersForQuickCategory(
+        [
+          { id: 'food', name: 'Jogurt naturalny' },
+          { id: 'pet-food', name: 'Karma dla psa o smaku jogurtu naturalnego' },
+          { id: 'garden', name: 'Zestaw do uprawy warzyw', category: 'Dom i ogród' },
+        ],
+        'healthy',
+      ).map((entry) => entry.offer.id),
+    ).toEqual(['food']);
+  });
 });
