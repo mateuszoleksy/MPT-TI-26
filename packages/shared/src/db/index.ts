@@ -1,19 +1,6 @@
 import { createHash } from 'node:crypto';
 import pg from 'pg';
-import {
-  type SQL,
-  and,
-  asc,
-  count,
-  desc,
-  eq,
-  gte,
-  ilike,
-  inArray,
-  lte,
-  or,
-  sql,
-} from 'drizzle-orm';
+import { type SQL, and, asc, count, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import {
   DEFAULT_IMAGE_MATCH_THRESHOLD,
@@ -22,6 +9,7 @@ import {
   createImageCatalogIndex,
   extractOfferBrand,
   extractOfferEan,
+  filterAndRankOffers,
   matchOfferImage,
   normalizeEan,
   warsawDate,
@@ -160,6 +148,20 @@ export async function saveSourceOffers(
   return rows.length;
 }
 
+function mapOfferRow(row: { payload: SourceOffer; imageMatch: OfferImageMatch | null }) {
+  const item = SourceOfferSchema.parse(row.payload);
+  if (row.imageMatch) {
+    item.imageMatch = OfferImageMatchSchema.parse({
+      ...row.imageMatch,
+      imagePath:
+        row.imageMatch.status === 'matched'
+          ? `/api/offers/${encodeURIComponent(item.id)}/image`
+          : null,
+    });
+  }
+  return item;
+}
+
 export async function listSourceOffers(db: Database, filters: OfferFilters, now = new Date()) {
   const table = schema.offerCandidates;
   const oim = schema.offerImageMatches;
@@ -167,13 +169,6 @@ export async function listSourceOffers(db: Database, filters: OfferFilters, now 
   const clauses: (SQL | undefined)[] = [
     sql`coalesce(${table.payload}->>'offerKind', 'unknown') <> 'regular'`,
   ];
-  if (filters.q)
-    clauses.push(
-      or(
-        ilike(table.name, `%${filters.q.replace(/[\\%_]/g, '\\$&')}%`),
-        sql`${table.payload}->>'sourceName' ilike ${'%' + filters.q.replace(/[\\%_]/g, '\\$&') + '%'}`,
-      ),
-    );
   if (filters.store?.length) clauses.push(inArray(table.store, filters.store));
   if (filters.category?.length) clauses.push(inArray(table.category, filters.category));
   if (filters.maxPrice !== undefined) clauses.push(lte(table.reportedPrice, filters.maxPrice));
@@ -216,6 +211,71 @@ export async function listSourceOffers(db: Database, filters: OfferFilters, now 
         : desc(grouped.updatedAt);
   return db.transaction(
     async (tx) => {
+      if (filters.q) {
+        const groupedRows = await tx
+          .select({
+            payload: grouped.payload,
+            imageMatch: grouped.imageMatch,
+            reportedPrice: grouped.reportedPrice,
+            validTo: grouped.validTo,
+            updatedAt: grouped.updatedAt,
+            id: grouped.id,
+          })
+          .from(grouped);
+
+        const ranked = filterAndRankOffers(
+          groupedRows.map((row) => ({
+            id: row.id,
+            name: row.payload.name,
+            category: row.payload.category,
+            sourceName: row.payload.sourceName,
+            sources: row.payload.sources,
+            brand: row.payload.brand,
+            conditions: row.payload.conditions,
+            assortment: row.payload.assortment,
+            productDetails: row.payload.productDetails,
+            row,
+          })),
+          filters.q,
+          { allowNonFood: Boolean(filters.category?.length) },
+        );
+
+        const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+        const updatedAtMs = (entry: (typeof ranked)[number]) =>
+          new Date(entry.offer.row.updatedAt).getTime();
+
+        ranked.sort((a, b) => {
+          if (filters.sort === 'price') {
+            return (
+              a.offer.row.reportedPrice - b.offer.row.reportedPrice ||
+              b.score - a.score ||
+              compareText(a.offer.row.id, b.offer.row.id)
+            );
+          }
+          if (filters.sort === 'validTo') {
+            return (
+              compareText(a.offer.row.validTo, b.offer.row.validTo) ||
+              b.score - a.score ||
+              compareText(a.offer.row.id, b.offer.row.id)
+            );
+          }
+          return (
+            b.score - a.score ||
+            updatedAtMs(b) - updatedAtMs(a) ||
+            compareText(a.offer.row.id, b.offer.row.id)
+          );
+        });
+
+        const total = ranked.length;
+        const offset = (filters.page - 1) * filters.pageSize;
+        const slice = ranked.slice(offset, offset + filters.pageSize);
+        return {
+          items: slice.map((entry) => mapOfferRow(entry.offer.row)),
+          total,
+          filters,
+        };
+      }
+
       const [total] = await tx.select({ value: count() }).from(grouped);
       const rows = await tx
         .select({ payload: grouped.payload, imageMatch: grouped.imageMatch })
@@ -224,19 +284,7 @@ export async function listSourceOffers(db: Database, filters: OfferFilters, now 
         .limit(filters.pageSize)
         .offset((filters.page - 1) * filters.pageSize);
       return {
-        items: rows.map((row) => {
-          const item = SourceOfferSchema.parse(row.payload);
-          if (row.imageMatch) {
-            item.imageMatch = OfferImageMatchSchema.parse({
-              ...row.imageMatch,
-              imagePath:
-                row.imageMatch.status === 'matched'
-                  ? `/api/offers/${encodeURIComponent(item.id)}/image`
-                  : null,
-            });
-          }
-          return item;
-        }),
+        items: rows.map(mapOfferRow),
         total: total.value,
         filters,
       };

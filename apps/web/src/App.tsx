@@ -47,9 +47,10 @@ export function App() {
 
   const [noApp, setNoApp] = useState(() => urlParams().get('excludeAppOnly') === 'true');
 
-  const [sort, setSort] = useState(() =>
-    urlParams().get('sort') === 'validTo' ? 'validTo' : 'price',
-  );
+  const [sort, setSort] = useState(() => {
+    const value = urlParams().get('sort');
+    return value === 'validTo' || value === 'relevance' ? value : 'price';
+  });
 
   const [selectedDate, setSelectedDate] = useState(initialDate);
 
@@ -228,6 +229,7 @@ export function App() {
                     setPage(1);
                   }}
                 >
+                  <option value="relevance">Trafność</option>
                   <option value="price">Najniższa cena</option>
                   <option value="validTo">Koniec oferty</option>
                 </select>
