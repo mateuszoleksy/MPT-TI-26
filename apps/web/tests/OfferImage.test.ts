@@ -2,7 +2,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { JSDOM } from 'jsdom';
 import { afterEach, expect, test, vi } from 'vitest';
-import { OfferImage } from './OfferImage.js';
+import { OfferImage } from '../src/components/OfferImage.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
