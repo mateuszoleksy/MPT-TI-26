@@ -7,6 +7,7 @@ import time
 import urllib.request
 import urllib.error
 import os
+import random
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
@@ -41,7 +42,7 @@ def groups(lines):
 
 def crop_cache_key(crop, page_limit=0):
     image = crop.convert('RGB')
-    version = 'rapidocr-1.4.4-crop-v2'
+    version = 'rapidocr-1.4.4-crop-v3-det1600-nocls'
     if page_limit:
         version += f'-page-max-{page_limit}'
     digest = hashlib.sha256(json.dumps([image.size, version]).encode())
@@ -67,7 +68,13 @@ def cached_page(url, cache, opener=urllib.request.urlopen, sleep=time.sleep, clo
         for field, header in [('etag', 'If-None-Match'), ('modified', 'If-Modified-Since')]:
             if isinstance(previous.get(field), str):
                 headers[header] = previous[field]
-    sleep(2)
+    try:
+        fetch_delay = float(os.environ.get('OCR_FETCH_DELAY', '0.4'))
+    except ValueError:
+        raise ValueError('OCR_FETCH_DELAY must be between 0.1 and 2 seconds') from None
+    if not math.isfinite(fetch_delay) or not 0.1 <= fetch_delay <= 2:
+        raise ValueError('OCR_FETCH_DELAY must be between 0.1 and 2 seconds')
+    sleep(fetch_delay + random.uniform(0, 0.1))
     try:
         with opener(urllib.request.Request(url, headers=headers), timeout=30) as response:
             if response.url != url:
@@ -201,6 +208,7 @@ def read_regions(request, engine=None):
                             intra_op_num_threads=threads,
                             inter_op_num_threads=2,
                             det_limit_side_len=1600,
+                            use_cls=False,
                         )
                     found, _ = recognize_region(engine, crop, limit)
                     lines = [{'box': box, 'text': text, 'confidence': confidence} for box, text, confidence in (found or [])]

@@ -61,7 +61,7 @@ docker compose --profile worker build ocr
 docker compose --profile worker run --rm ocr
 ```
 
-Python is included. Progress stays in `ocrdata`, separate from the local state file. The worker runs one cycle with a four-hour processing limit. Repeat to resume. A basic reimport preserves OCR details when the source record matches. Changes to the source price, dates or image link require a fresh OCR read.
+This is the canonical one-shot OCR mode; it uses the image default command from `Dockerfile.ocr`. Python is included. State and the `/data/ocr` image/OCR cache are stored in the named `ocrdata` volume, so the cache survives container removal and later runs. The worker runs one cycle with a four-hour processing limit. Repeat to resume. A basic reimport preserves OCR details when the source record matches. Changes to the source price, dates or image link require a fresh OCR read.
 
 ## Scheduled OCR
 
@@ -70,17 +70,19 @@ docker compose -f docker-compose.yml -f docker-compose.ocr.yml up -d --build
 docker compose -f docker-compose.yml -f docker-compose.ocr.yml logs -f scraper
 ```
 
-This switches the existing scraper to OCR mode. It uses `SCRAPE_CRON` and `SCRAPE_TZ` (default 06:00 in Warsaw), waits for migrations, imports both stores and saves OCR progress in `ocrdata`. Each cycle saves basic offers before processing OCR batches. After four hours, the cycle finishes the current batch and stops. Skip the manual OCR container while a scheduled cycle is active. For daily runs, keep the scheduled worker running on the host that will execute the job.
+This intentionally overrides the image command with the scheduled `dist/index.js --ocr` entry point. It uses `SCRAPE_CRON` and `SCRAPE_TZ` (default 06:00 in Warsaw), waits for migrations, imports both stores and saves OCR progress in the same named `ocrdata` volume. Each cycle saves basic offers before processing OCR batches. After four hours, the cycle finishes the current batch and stops. The one-shot and scheduled modes share `/data` but must not run concurrently against the same state.
 
-OCR uses two compute threads by default. Set `OCR_THREADS=4` in the shell for a local run, or in `.env` before starting either Docker OCR mode, to use four threads.
+On the measured ASUS Zenbook 14 (6 CPU cores / 12 logical threads), four OCR threads were fastest in the five-offer CPU benchmark. `OCR_THREADS=4` is the Docker default; lower it in `.env` if the laptop becomes unresponsive under sustained load.
 
-For faster full-page OCR, set `OCR_PAGE_MAX_SIDE=1280` in the shell or Docker `.env`. This lowers the detector resolution only for whole pages and uses a separate page cache. Keep the default `0` for the original resolution. Compare both settings on your leaflets before enabling the limit for scheduled runs.
+`OCR_PAGE_MAX_SIDE=1280` is enabled by default for full-page context scans only. It has a separate cache from product crops. The product crop detector remains at 1600 px: tests at 1024 and 1280 px missed or fragmented some offer prices in the five-offer sample.
 
-Set `OCR_REUSE_UNCHANGED=1` to refresh saved conditions when the page image hash and OCR configuration match. The earlier run must have completed the full-page read. The worker still checks image freshness using its HTTP cache. Legacy state needs one normal read before it can be reused.
+The 1280 px full-page sample also did not return the `54,99` Ostoya price as one line, although the original-resolution product crop still detected its `54` and `99` tokens. Treat the page limit as a context-only speed/quality trade-off; verify promotions whose reward text is only present outside the product crop.
+
+`OCR_REUSE_UNCHANGED=1` is enabled by default. It reuses saved conditions only when the page image hash and OCR configuration match; the earlier run must have completed the full-page read. The worker still checks image freshness using its HTTP cache. The OCR configuration version was bumped, so the first run after this change will reprocess results produced by the previous OCR settings.
 
 If a required full-page read fails, the offer stays in the queue and keeps its last successful OCR result if the source offer is unchanged. The batch report's `ocrInferences` counts successful new reads of offer crops. Full-page reads are outside this count.
 
-Both Docker OCR modes fetch the next page while OCR processes the current one. HTTP requests run one at a time, with a two-second delay before each request. Set `OCR_PREFETCH_PAGES=0` in `.env` to disable it, or `OCR_PREFETCH_PAGES=1` in the shell to enable it for a local run.
+Both Docker OCR modes fetch the next page while OCR processes the current one. HTTP requests run one at a time with a configurable `OCR_FETCH_DELAY` (default 0.4 seconds plus up to 0.1 seconds of jitter; accepted range 0.1–2 seconds). Set `OCR_PREFETCH_PAGES=0` in `.env` to disable prefetching.
 
 To test the same mode once on the local database, activate `.venv` and run:
 
