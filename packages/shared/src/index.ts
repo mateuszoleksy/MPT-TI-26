@@ -91,6 +91,7 @@ export const OfferFiltersSchema = z.object({
     )
     .optional(),
   sort: z.enum(['relevance', 'discount', 'price', 'pricePerUnit', 'validTo']).default('discount'),
+  quickCategory: z.enum(['student', 'healthy', 'dairy', 'bakery', 'meat']).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(24),
 });
@@ -169,3 +170,4 @@ export * from './imageMatching.js';
 export * from './auth.js';
 export * from './shoppingList.js';
 export * from './search.js';
+export * from './quickCategories.js';

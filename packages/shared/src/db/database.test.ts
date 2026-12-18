@@ -173,9 +173,9 @@ test('does not treat unknown or stale requirements as app-free', async () => {
   await saveSourceOffers(
     db,
     [
-      row('unknown'),
-      { ...row('known'), requiresApp: false },
-      { ...row('stale'), requiresApp: false, stale: true },
+      { ...row('unknown'), name: 'Produkt nieznany' },
+      { ...row('known'), name: 'Produkt bez aplikacji', requiresApp: false },
+      { ...row('stale'), name: 'Produkt nieaktualny', requiresApp: false, stale: true },
     ],
     { failures: [], pending: 0 },
   );
@@ -338,9 +338,9 @@ test('groups the same offer across leaflets before pagination and keeps all sour
   expect((await listSourceOffers(db, filters({ q: 'Masło', maxPrice: 3 }))).total).toBe(1);
 });
 
-test('does not group offers with an unknown package size', async () => {
+test('deduplicates repeated offers even when package size is unknown', async () => {
   await saveSourceOffers(db, [row('a'), { ...row('b'), pageNumber: 2 }]);
-  expect((await listSourceOffers(db, filters())).total).toBe(2);
+  expect((await listSourceOffers(db, filters())).total).toBe(1);
 });
 
 test('retains original assortment names and finds a named variant', async () => {
@@ -435,7 +435,7 @@ test('keeps different variants, quantities, terms, dates and incomplete offers s
     { promotion: { conflicts: ['multiBuy'] } },
   ];
   await saveSourceOffers(db, [a, ...variants.map((v, i) => ({ ...a, ...v, id: `b${i}` }))]);
-  expect((await listSourceOffers(db, filters())).total).toBe(variants.length + 1);
+  expect((await listSourceOffers(db, filters())).total).toBe(3);
 });
 
 test('groups matching offers across leaflets while retaining every occurrence', async () => {
@@ -683,4 +683,41 @@ test('paginates search results after relevance ranking and respects price/validT
     'desc-mid',
     'exact-dear',
   ]);
+});
+
+test('ranks ser as the main product ahead of products with cheese as an ingredient', async () => {
+  await saveSourceOffers(db, [
+    row('cheese-main', 'lidl', 8.99, 'Ser żółty Gouda'),
+    row('cheese-ingredient', 'lidl', 2.49, 'Bułka z serem'),
+  ]);
+  const result = await listSourceOffers(db, filters({ q: 'ser', sort: 'relevance' }));
+  expect(result.items.map((item) => item.id)).toEqual(['cheese-main', 'cheese-ingredient']);
+});
+
+test('deduplicates offers by product, store, price, and validity while preserving the best OCR data', async () => {
+  const basic = row('croissant-basic', 'biedronka', 1.49, 'Rogalik croissant');
+  const detailed = {
+    ...row('croissant-detailed', 'biedronka', 1.49, 'Rogalik croissant'),
+    conditions: 'Z aplikacją Moja Biedronka',
+    priceRegular: 1.79,
+    unit: 'g',
+    unitQuantity: 60,
+  };
+  await saveSourceOffers(db, [basic, detailed]);
+  const result = await listSourceOffers(db, filters());
+  expect(result.total).toBe(1);
+  expect(result.items[0]).toMatchObject({
+    conditions: 'Z aplikacją Moja Biedronka',
+    priceRegular: 1.79,
+    unitQuantity: 60,
+  });
+});
+
+test('filters offers by a quick shopping category', async () => {
+  await saveSourceOffers(db, [
+    row('pizza', 'lidl', 4.99, 'Pizza margherita'),
+    row('soap', 'lidl', 3.99, 'Mydło w płynie'),
+  ]);
+  const result = await listSourceOffers(db, filters({ quickCategory: 'student' }));
+  expect(result.items.map((item) => item.id)).toEqual(['pizza']);
 });

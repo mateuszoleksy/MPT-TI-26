@@ -98,6 +98,17 @@ describe('literal symbols and wildcards', () => {
 });
 
 describe('relevance weighting', () => {
+  test('ranks Ser żółty Gouda ahead of Bułka z serem for the query ser', () => {
+    const ranked = filterAndRankOffers(
+      [
+        makeOffer({ id: 'bread', name: 'Bułka z serem' }),
+        makeOffer({ id: 'cheese', name: 'Ser żółty Gouda' }),
+      ],
+      'ser',
+    );
+    expect(ranked.map((entry) => entry.offer.id)).toEqual(['cheese', 'bread']);
+  });
+
   test('ranks exact/head name > non-head name > modifier name > sourceName > brand > category > description', () => {
     const headName = makeOffer({ id: 'head', name: 'Ryż biały 1kg' });
     const headSource = makeOffer({

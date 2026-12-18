@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import pg from 'pg';
-import { type SQL, and, asc, count, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { type SQL, and, asc, desc, eq, gte, inArray, like, lte, or, sql } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import {
   DEFAULT_IMAGE_MATCH_THRESHOLD,
@@ -10,7 +10,11 @@ import {
   extractOfferBrand,
   extractOfferEan,
   filterAndRankOffers,
+  foldPolishText,
   matchOfferImage,
+  rankOffersForQuickCategory,
+  quickCategories,
+  stemPolishWord,
   normalizeEan,
   warsawDate,
   type ImageCandidateRecord,
@@ -180,17 +184,54 @@ export async function listSourceOffers(db: Database, filters: OfferFilters, now 
       sql`(${table.payload}->>'requiresApp' = 'false' OR (${table.payload}->>'checkedAt' IS NOT NULL AND coalesce(${table.payload}->>'requiresApp', ${table.payload}->'promotion'->'requiresApp'->>'value', 'false') <> 'true' AND ${table.payload}->'promotion'->'loyalty'->>'value' IS NULL)) AND ${table.payload}->>'stale' = 'false'`,
     );
   if (filters.minDiscount !== undefined) clauses.push(sql`false`);
+  if (filters.q || filters.quickCategory) {
+    const details = sql`${table.payload}->'productDetails'`;
+    const detailText = ['description', 'details', 'notes', 'variant', 'flavor', 'ingredients'].map(
+      (key) => sql`coalesce(${details}->${key}->>'value', ${details}->>${key})`,
+    );
+    const searchParts = [
+      sql`coalesce(${table.name}, '')`,
+      sql`coalesce(${table.payload}->>'sourceName', '')`,
+      sql`coalesce(${table.payload}->>'brand', '')`,
+      sql`coalesce(${table.category}, '')`,
+      sql`coalesce(${table.payload}->>'conditions', '')`,
+      sql`coalesce(${table.payload}->'assortment'->>'name', '')`,
+      ...detailText.map((value) => sql`coalesce(${value}, '')`),
+    ];
+    const searchableText = sql`translate(lower(${sql.join(searchParts, sql` || ' ' || `)}), 'ąćęłńóśźż', 'acelnoszz')`;
+    const escapeRegex = (term: string) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (filters.q) {
+      const foldedQuery = foldPolishText(filters.q);
+      if (/[%_\\]/.test(filters.q)) {
+        clauses.push(like(searchableText, `%${foldedQuery.replace(/[\\%_]/g, '\\$&')}%`));
+      } else {
+        const terms = foldedQuery.split(/\s+/).filter(Boolean);
+        clauses.push(
+          or(
+            ...terms.map(
+              (term) =>
+                sql`${searchableText} ~ ${`(^|[^a-z0-9])${escapeRegex(stemPolishWord(term))}`}`,
+            ),
+          ),
+        );
+      }
+    }
+    if (filters.quickCategory && !filters.q) {
+      const alternatives = quickCategories[filters.quickCategory].keywords.map((keyword) => {
+        const terms = keyword.toLowerCase().split(/\s+/).filter(Boolean);
+        const fields = [sql`lower(${table.name})`, sql`lower(${table.payload}->>'sourceName')`];
+        return and(...terms.map((term) => or(...fields.map((field) => like(field, `%${term}%`)))));
+      });
+      clauses.push(or(...alternatives));
+    }
+  }
   const where = and(...clauses);
-  const groupKey = sql`coalesce(${table.payload}->>'duplicateKey', ${table.id})`;
+  const groupKey = sql`concat_ws('|', ${table.store}, regexp_replace(translate(lower(trim(${table.name})), 'ąćęłńóśźż', 'acelnoszz'), '\\s+', ' ', 'g'), ${table.reportedPrice}::text, ${table.validFrom}, ${table.validTo})`;
   const grouped = db
     .select({
       payload:
-        sql<SourceOffer>`jsonb_set((jsonb_agg(${table.payload} order by (${oim.status} = 'matched') desc nulls last, (${table.payload}->>'unitQuantity' is not null) desc, ${table.id})->0), '{sources}', jsonb_agg(jsonb_build_object('id', ${table.id}, 'sourceUrl', ${table.payload}->>'sourceUrl', 'sourceName', coalesce(${table.payload}->>'sourceName', ${table.name}), 'leafletId', ${table.leafletId}, 'pageNumber', ${table.payload}->'pageNumber') order by ${table.id}))`.as(
+        sql<SourceOffer>`jsonb_set((jsonb_agg(${table.payload} order by (nullif(${table.payload}->>'conditions', '') is not null or ${table.payload}->>'offerKind' = 'price-reduction') desc, (coalesce(nullif(${table.payload}->>'priceRegular', '')::numeric, nullif(${table.payload}->>'pricePrevious', '')::numeric) is not null) desc, (nullif(${table.payload}->>'unitQuantity', '') is not null) desc, jsonb_array_length(coalesce(${table.payload}->'sources', '[]'::jsonb)) desc, ${table.id})->0), '{sources}', jsonb_agg(jsonb_build_object('id', ${table.id}, 'sourceUrl', ${table.payload}->>'sourceUrl', 'sourceName', coalesce(${table.payload}->>'sourceName', ${table.name}), 'leafletId', ${table.leafletId}, 'pageNumber', ${table.payload}->'pageNumber') order by ${table.id}))`.as(
           'payload',
-        ),
-      imageMatch:
-        sql<OfferImageMatch | null>`(jsonb_agg(case when ${oim.offerId} is not null then jsonb_build_object('status', ${oim.status}, 'method', ${oim.matchMethod}, 'score', ${oim.matchScore}, 'imageUrl', ${oim.imageUrl}, 'source', ${pi.source}) else null end order by (${oim.status} = 'matched') desc nulls last, (${table.payload}->>'unitQuantity' is not null) desc, ${table.id})->0)`.as(
-          'image_match',
         ),
       reportedPrice: sql<number>`min(${table.reportedPrice})`.as('reported_price'),
       validTo: sql<string>`min(${table.validTo})`.as('valid_to'),
@@ -198,24 +239,64 @@ export async function listSourceOffers(db: Database, filters: OfferFilters, now 
       id: sql<string>`min(${table.id})`.as('id'),
     })
     .from(table)
-    .leftJoin(oim, eq(table.id, oim.offerId))
-    .leftJoin(pi, eq(oim.imageUrl, pi.url))
     .where(where)
     .groupBy(groupKey)
     .as('grouped');
-  const groupedOrder =
-    filters.sort === 'price'
-      ? asc(grouped.reportedPrice)
-      : filters.sort === 'validTo'
-        ? asc(grouped.validTo)
-        : desc(grouped.updatedAt);
   return db.transaction(
     async (tx) => {
+      const mapRowsWithImages = async (rows: Array<{ payload: SourceOffer }>) => {
+        const sourceIds = [
+          ...new Set(
+            rows.flatMap(({ payload }) => payload.sources?.map((s) => s.id) ?? [payload.id]),
+          ),
+        ];
+        const matches = sourceIds.length
+          ? await tx
+              .select({
+                offerId: oim.offerId,
+                status: oim.status,
+                method: oim.matchMethod,
+                score: oim.matchScore,
+                imageUrl: oim.imageUrl,
+                source: pi.source,
+              })
+              .from(oim)
+              .leftJoin(pi, eq(oim.imageUrl, pi.url))
+              .where(inArray(oim.offerId, sourceIds))
+          : [];
+        const matchesById = new Map<string, typeof matches>();
+        for (const match of matches) {
+          const current = matchesById.get(match.offerId) ?? [];
+          current.push(match);
+          matchesById.set(match.offerId, current);
+        }
+
+        return rows.map(({ payload }) => {
+          const sourceIdsForOffer = payload.sources?.map((source) => source.id) ?? [payload.id];
+          const bestMatch = sourceIdsForOffer
+            .flatMap((id) => matchesById.get(id) ?? [])
+            .sort(
+              (a, b) =>
+                Number(b.status === 'matched') - Number(a.status === 'matched') ||
+                b.score - a.score,
+            )[0];
+          const imageMatch = bestMatch
+            ? (OfferImageMatchSchema.parse({
+                status: bestMatch.status,
+                method: bestMatch.method,
+                score: bestMatch.score,
+                imageUrl: bestMatch.imageUrl,
+                source: bestMatch.source,
+              }) as OfferImageMatch)
+            : null;
+          return mapOfferRow({ payload, imageMatch });
+        });
+      };
+
       if (filters.q) {
         const groupedRows = await tx
           .select({
             payload: grouped.payload,
-            imageMatch: grouped.imageMatch,
             reportedPrice: grouped.reportedPrice,
             validTo: grouped.validTo,
             updatedAt: grouped.updatedAt,
@@ -223,22 +304,31 @@ export async function listSourceOffers(db: Database, filters: OfferFilters, now 
           })
           .from(grouped);
 
-        const ranked = filterAndRankOffers(
-          groupedRows.map((row) => ({
-            id: row.id,
-            name: row.payload.name,
-            category: row.payload.category,
-            sourceName: row.payload.sourceName,
-            sources: row.payload.sources,
-            brand: row.payload.brand,
-            conditions: row.payload.conditions,
-            assortment: row.payload.assortment,
-            productDetails: row.payload.productDetails,
-            row,
-          })),
-          filters.q,
-          { allowNonFood: Boolean(filters.category?.length) },
-        );
+        const searchableRows = groupedRows.map((row) => ({
+          id: row.id,
+          name: row.payload.name,
+          category: row.payload.category,
+          sourceName: row.payload.sourceName,
+          sources: row.payload.sources,
+          brand: row.payload.brand,
+          conditions: row.payload.conditions,
+          assortment: row.payload.assortment,
+          productDetails: row.payload.productDetails,
+          row,
+        }));
+        let ranked = filters.q
+          ? filterAndRankOffers(searchableRows, filters.q, {
+              allowNonFood: Boolean(filters.category?.length),
+            })
+          : rankOffersForQuickCategory(searchableRows, filters.quickCategory!);
+        if (filters.quickCategory && filters.q) {
+          const matchingIds = new Set(
+            rankOffersForQuickCategory(searchableRows, filters.quickCategory).map(
+              (entry) => entry.offer.id,
+            ),
+          );
+          ranked = ranked.filter((entry) => matchingIds.has(entry.offer.id));
+        }
 
         const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
         const updatedAtMs = (entry: (typeof ranked)[number]) =>
@@ -270,21 +360,79 @@ export async function listSourceOffers(db: Database, filters: OfferFilters, now 
         const offset = (filters.page - 1) * filters.pageSize;
         const slice = ranked.slice(offset, offset + filters.pageSize);
         return {
-          items: slice.map((entry) => mapOfferRow(entry.offer.row)),
+          items: await mapRowsWithImages(slice.map((entry) => entry.offer.row)),
           total,
           filters,
         };
       }
 
-      const [total] = await tx.select({ value: count() }).from(grouped);
+      const [total] = await tx
+        .select({ value: sql<number>`count(distinct ${groupKey})::int` })
+        .from(table)
+        .where(where);
+      const rankedRows = db
+        .select({
+          id: table.id,
+          groupKey: sql<string>`${groupKey}`.as('group_key'),
+          payload: table.payload,
+          reportedPrice: table.reportedPrice,
+          validTo: table.validTo,
+          updatedAt: table.updatedAt,
+          groupRank:
+            sql<number>`row_number() over (partition by ${groupKey} order by (nullif(${table.payload}->>'conditions', '') is not null or ${table.payload}->>'offerKind' = 'price-reduction') desc, (coalesce(nullif(${table.payload}->>'priceRegular', '')::numeric, nullif(${table.payload}->>'pricePrevious', '')::numeric) is not null) desc, (nullif(${table.payload}->>'unitQuantity', '') is not null) desc, jsonb_array_length(coalesce(${table.payload}->'sources', '[]'::jsonb)) desc, ${table.id})`.as(
+              'group_rank',
+            ),
+        })
+        .from(table)
+        .where(where)
+        .as('ranked_offer_candidates');
+      const fastGrouped = db
+        .select({
+          id: rankedRows.id,
+          groupKey: rankedRows.groupKey,
+          payload: rankedRows.payload,
+          reportedPrice: rankedRows.reportedPrice,
+          validTo: rankedRows.validTo,
+          updatedAt: rankedRows.updatedAt,
+        })
+        .from(rankedRows)
+        .where(sql`${rankedRows.groupRank} = 1`)
+        .as('deduplicated_offers');
+      const fastOrder =
+        filters.sort === 'price'
+          ? asc(fastGrouped.reportedPrice)
+          : filters.sort === 'validTo'
+            ? asc(fastGrouped.validTo)
+            : desc(fastGrouped.updatedAt);
       const rows = await tx
-        .select({ payload: grouped.payload, imageMatch: grouped.imageMatch })
-        .from(grouped)
-        .orderBy(groupedOrder, asc(grouped.id))
+        .select({
+          payload: fastGrouped.payload,
+          groupKey: fastGrouped.groupKey,
+        })
+        .from(fastGrouped)
+        .orderBy(fastOrder, asc(fastGrouped.id))
         .limit(filters.pageSize)
         .offset((filters.page - 1) * filters.pageSize);
+      const pageKeys = [...new Set(rows.map((row) => row.groupKey))];
+      const sourceGroups = pageKeys.length
+        ? await tx
+            .select({
+              groupKey,
+              sources: sql<
+                SourceOffer['sources']
+              >`jsonb_agg(jsonb_build_object('id', ${table.id}, 'sourceUrl', ${table.payload}->>'sourceUrl', 'sourceName', coalesce(${table.payload}->>'sourceName', ${table.name}), 'leafletId', ${table.leafletId}, 'pageNumber', ${table.payload}->'pageNumber') order by ${table.id})`,
+            })
+            .from(table)
+            .where(and(where, inArray(groupKey, pageKeys)))
+            .groupBy(groupKey)
+        : [];
+      const sourcesByGroup = new Map(sourceGroups.map((group) => [group.groupKey, group.sources]));
       return {
-        items: rows.map(mapOfferRow),
+        items: await mapRowsWithImages(
+          rows.map(({ payload, groupKey }) => ({
+            payload: { ...payload, sources: sourcesByGroup.get(groupKey) ?? [] },
+          })),
+        ),
         total: total.value,
         filters,
       };

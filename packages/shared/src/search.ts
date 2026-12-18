@@ -567,11 +567,11 @@ function scoreNameLikeField(text: string, foldedQuery: string, queryTokens: stri
       const afterModifier = !isHead && hasModifierPrepositionBefore(fieldTokens, idx);
       let points = 0;
       if (isHead) {
-        points = match.quality === 'exact' ? 65 : 48;
+        points = match.quality === 'exact' ? 90 : 68;
       } else if (!afterModifier) {
-        points = match.quality === 'exact' ? 45 : 32;
+        points = match.quality === 'exact' ? 40 : 28;
       } else {
-        points = match.quality === 'exact' ? 25 : 18;
+        points = match.quality === 'exact' ? 12 : 8;
       }
       if (points > bestForToken) bestForToken = points;
     }
