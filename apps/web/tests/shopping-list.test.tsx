@@ -99,11 +99,11 @@ function mockFileDownloads() {
     configurable: true,
     value: revokeObjectURL,
   });
-  const click = vi
-    .spyOn(HTMLAnchorElement.prototype, 'click')
-    .mockImplementation(function (this: HTMLAnchorElement) {
-      downloads.push({ href: this.href, filename: this.download });
-    });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    downloads.push({ href: this.href, filename: this.download });
+  });
 
   return {
     downloads,
@@ -192,9 +192,7 @@ describe('shopping list UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /Dodaj do listy: Rogalik croissant/ }));
     fireEvent.click(screen.getByRole('button', { name: /Otwórz listę zakupów/ }));
 
-    expect(
-      screen.getByText('Dodaj jeszcze 3 szt., aby aktywować cenę promocyjną'),
-    ).toBeTruthy();
+    expect(screen.getByText('Dodaj jeszcze 3 szt., aby aktywować cenę promocyjną')).toBeTruthy();
     const drawer = within(screen.getByRole('dialog', { name: /Twoja lista zakupów/ }));
     expect(drawer.getByText(/^0,99\s*zł$/)).toBeTruthy();
     expect(drawer.getByText(/^0,00\s*zł$/)).toBeTruthy();
@@ -209,9 +207,7 @@ describe('shopping list UI', () => {
 
     const drawer = within(screen.getByRole('dialog', { name: /Twoja lista zakupów/ }));
     expect(
-      drawer.getByText(
-        'Brak ceny regularnej — pokazano cenę promocyjną (wymagane 6 szt.)',
-      ),
+      drawer.getByText('Brak ceny regularnej — pokazano cenę promocyjną (wymagane 6 szt.)'),
     ).toBeTruthy();
     expect(drawer.getByText('Suma koszyka').parentElement?.textContent).toMatch(/1,99\s*zł/);
     expect(drawer.getByText('(obliczono dla 0 z 1 produktów)')).toBeTruthy();

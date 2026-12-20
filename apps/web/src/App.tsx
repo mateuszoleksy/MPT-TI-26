@@ -56,9 +56,11 @@ function offerRequiredQuantity(offer: Offer): number {
   const quantities = [...conditions.matchAll(/\bprzy\s+zakupie\s+(\d+)/gi)].map((match) =>
     Number(match[1]),
   );
-  return quantities.reduce((required, quantity) =>
-    Number.isSafeInteger(quantity) && quantity > required ? quantity : required,
-  1);
+  return quantities.reduce(
+    (required, quantity) =>
+      Number.isSafeInteger(quantity) && quantity > required ? quantity : required,
+    1,
+  );
 }
 
 const currencyFormatter = new Intl.NumberFormat('pl-PL', {
@@ -104,17 +106,16 @@ function supportsTouchShare(): boolean {
 }
 
 function getUniqueOfferSources(offer: Offer): OfferSourceLink[] {
-  const sourceRecords =
-    offer.sources?.length
-      ? offer.sources
-      : [
-          {
-            id: offer.id,
-            sourceUrl: offer.sourceUrl,
-            sourceName: offer.sourceName,
-            pageNumber: offer.pageNumber,
-          },
-        ];
+  const sourceRecords = offer.sources?.length
+    ? offer.sources
+    : [
+        {
+          id: offer.id,
+          sourceUrl: offer.sourceUrl,
+          sourceName: offer.sourceName,
+          pageNumber: offer.pageNumber,
+        },
+      ];
   const sortedSources = [...sourceRecords].sort(
     (left, right) =>
       compareSourceText(left.sourceUrl, right.sourceUrl) ||
@@ -161,13 +162,7 @@ function BookIcon() {
   );
 }
 
-function OfferSources({
-  sources,
-  storeName,
-}: {
-  sources: OfferSourceLink[];
-  storeName: string;
-}) {
+function OfferSources({ sources, storeName }: { sources: OfferSourceLink[]; storeName: string }) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -586,10 +581,7 @@ export function App() {
             <span className="active-filters-label">Aktywne filtry</span>
             <div className="active-filter-list">
               {activeFilters.map((filter) => (
-                <div
-                  key={filter.key}
-                  className="active-filter-chip"
-                >
+                <div key={filter.key} className="active-filter-chip">
                   <span className="active-filter-chip-label">{filter.label}</span>
                   <button
                     type="button"
@@ -931,8 +923,7 @@ function ShoppingListDrawer({
     }
   };
 
-  const copyChecklist = () =>
-    copyChecklistText(formatShoppingListAsChecklist(list.items, summary));
+  const copyChecklist = () => copyChecklistText(formatShoppingListAsChecklist(list.items, summary));
 
   const downloadChecklist = (text: string) => {
     const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });

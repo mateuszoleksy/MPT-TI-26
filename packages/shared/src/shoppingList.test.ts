@@ -63,7 +63,9 @@ describe('shopping-list operations', () => {
       totalPriceGrosze: 356,
       totalSavingsGrosze: 40,
     });
-    expect(formatShoppingListAsChecklist([oneItem], calculateShoppingListSummary([oneItem]))).toContain(
+    expect(
+      formatShoppingListAsChecklist([oneItem], calculateShoppingListSummary([oneItem])),
+    ).toContain(
       '☐ Kawa mielona × 1 — 0,99 zł (dodaj jeszcze 3 szt., aby aktywować cenę promocyjną)',
     );
   });
@@ -71,7 +73,14 @@ describe('shopping-list operations', () => {
   test('summarizes prices in rounded grosze and prefers regular over previous price', () => {
     const summary = calculateShoppingListSummary([
       { ...item, pricePromo: 1.006, priceRegular: 2.005, pricePrevious: 3.99, quantity: 2 },
-      { ...item, offerId: 'offer-2', pricePromo: 0.995, priceRegular: null, pricePrevious: null, quantity: 3 },
+      {
+        ...item,
+        offerId: 'offer-2',
+        pricePromo: 0.995,
+        priceRegular: null,
+        pricePrevious: null,
+        quantity: 3,
+      },
     ]);
 
     expect(summary).toEqual({

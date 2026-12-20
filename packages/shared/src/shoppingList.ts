@@ -117,10 +117,7 @@ export function formatShoppingListAsChecklist(
           ? null
           : Math.max(0, Math.round(referencePrice * 100) - Math.round(item.pricePromo * 100)) *
             item.quantity;
-      const savings =
-        savingsGrosze === null
-          ? ''
-          : ` (oszczędzasz ${formatGrosze(savingsGrosze)})`;
+      const savings = savingsGrosze === null ? '' : ` (oszczędzasz ${formatGrosze(savingsGrosze)})`;
       const quantityHint = belowRequiredQuantity
         ? referencePrice === null
           ? ` (Brak ceny regularnej — pokazano cenę promocyjną (wymagane ${requiredQuantity} szt.))`
