@@ -30,7 +30,7 @@ const offer = SourceOfferSchema.parse({
 
 function renderApp() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(['offers', `page=1&pageSize=24&sort=price&activeOn=${warsawDate()}`], {
+  client.setQueryData(['offers', `page=1&pageSize=48&sort=price&activeOn=${warsawDate()}`], {
     items: [offer],
     total: 1,
   });

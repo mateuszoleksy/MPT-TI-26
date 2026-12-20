@@ -22,6 +22,11 @@ describe('OfferFiltersSchema', () => {
     expect(f).toMatchObject({ maxPrice: 5, sort: 'discount', page: 1, pageSize: 24 });
   });
 
+  it('accepts 48 and 96 offers per page', () => {
+    expect(OfferFiltersSchema.parse({ pageSize: '48' }).pageSize).toBe(48);
+    expect(OfferFiltersSchema.parse({ pageSize: '96' }).pageSize).toBe(96);
+  });
+
   it('trims product search and treats whitespace only queries as absent', () => {
     expect(OfferFiltersSchema.parse({ q: '  kawa  ' }).q).toBe('kawa');
     expect(OfferFiltersSchema.parse({ q: '   ' }).q).toBeUndefined();
