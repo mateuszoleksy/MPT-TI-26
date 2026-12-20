@@ -10,6 +10,8 @@ export const ShoppingListItemSchema = z.object({
   pricePromo: z.number().finite().nonnegative(),
   priceRegular: z.number().finite().nonnegative().nullable(),
   pricePrevious: z.number().finite().nonnegative().nullable(),
+  conditions: z.string().nullable().optional(),
+  requiredQuantity: z.number().int().positive().optional(),
   unit: z.string().nullable(),
   unitQuantity: z.number().finite().positive().nullable(),
   quantity: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
@@ -18,6 +20,15 @@ export const ShoppingListItemSchema = z.object({
   validTo: z.string().date(),
 });
 export type ShoppingListItem = z.infer<typeof ShoppingListItemSchema>;
+
+export function getShoppingListRequiredQuantity(
+  item: Pick<ShoppingListItem, 'conditions' | 'requiredQuantity'>,
+): number {
+  if (item.requiredQuantity && item.requiredQuantity > 1) return item.requiredQuantity;
+  const match = item.conditions?.match(/\bprzy\s+zakupie\s+(\d+)\s*(?:szt(?:uk)?\.?)?/i);
+  const quantity = match ? Number(match[1]) : 1;
+  return Number.isSafeInteger(quantity) && quantity > 1 ? quantity : 1;
+}
 
 export const ShoppingListItemInputSchema = ShoppingListItemSchema.omit({
   quantity: true,
@@ -32,6 +43,101 @@ export const ShoppingListStateSchema = z
   })
   .refine((state) => new Set(state.items.map((item) => item.offerId)).size === state.items.length);
 export type ShoppingListState = z.infer<typeof ShoppingListStateSchema>;
+
+export type ShoppingListSummary = {
+  totalPriceGrosze: number;
+  totalSavingsGrosze: number;
+  itemsWithKnownSavingsCount: number;
+  totalItemsCount: number;
+  totalQuantity: number;
+};
+
+export function calculateShoppingListSummary(
+  items: readonly ShoppingListItem[],
+): ShoppingListSummary {
+  return items.reduce<ShoppingListSummary>(
+    (summary, item) => {
+      const promoGrosze = Math.round(item.pricePromo * 100);
+      const referencePrice = item.priceRegular ?? item.pricePrevious;
+      const belowRequiredQuantity = item.quantity < getShoppingListRequiredQuantity(item);
+      const needsMoreItems = belowRequiredQuantity && referencePrice !== null;
+      const chargedGrosze = needsMoreItems ? Math.round(referencePrice * 100) : promoGrosze;
+      const savingsGrosze =
+        referencePrice === null || needsMoreItems
+          ? 0
+          : Math.max(0, Math.round(referencePrice * 100) - promoGrosze);
+
+      summary.totalPriceGrosze += chargedGrosze * item.quantity;
+      summary.totalSavingsGrosze += savingsGrosze * item.quantity;
+      summary.totalItemsCount += 1;
+      summary.totalQuantity += item.quantity;
+      if (referencePrice !== null) summary.itemsWithKnownSavingsCount += 1;
+      return summary;
+    },
+    {
+      totalPriceGrosze: 0,
+      totalSavingsGrosze: 0,
+      itemsWithKnownSavingsCount: 0,
+      totalItemsCount: 0,
+      totalQuantity: 0,
+    },
+  );
+}
+
+function formatGrosze(grosze: number): string {
+  return `${new Intl.NumberFormat('pl-PL', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(grosze / 100)} zł`;
+}
+
+export function formatShoppingListAsChecklist(
+  items: readonly ShoppingListItem[],
+  summary: ShoppingListSummary,
+): string {
+  const lines = ['Lista zakupów — Promki dla studenta', ''];
+  const storeNames = { biedronka: 'Biedronka', lidl: 'Lidl' } as const;
+
+  for (const store of ['biedronka', 'lidl'] as const) {
+    const storeItems = items.filter((item) => item.store === store);
+    if (storeItems.length === 0) continue;
+
+    lines.push(`${storeNames[store]}:`);
+    for (const item of storeItems) {
+      const promoGrosze = Math.round(item.pricePromo * 100) * item.quantity;
+      const referencePrice = item.priceRegular ?? item.pricePrevious;
+      const requiredQuantity = getShoppingListRequiredQuantity(item);
+      const belowRequiredQuantity = item.quantity < requiredQuantity;
+      const needsMoreItems = belowRequiredQuantity && referencePrice !== null;
+      const chargedGrosze = needsMoreItems
+        ? Math.round(referencePrice * 100) * item.quantity
+        : promoGrosze;
+      const savingsGrosze =
+        referencePrice === null || needsMoreItems
+          ? null
+          : Math.max(0, Math.round(referencePrice * 100) - Math.round(item.pricePromo * 100)) *
+            item.quantity;
+      const savings =
+        savingsGrosze === null
+          ? ''
+          : ` (oszczędzasz ${formatGrosze(savingsGrosze)})`;
+      const quantityHint = belowRequiredQuantity
+        ? referencePrice === null
+          ? ` (Brak ceny regularnej — pokazano cenę promocyjną (wymagane ${requiredQuantity} szt.))`
+          : ` (dodaj jeszcze ${requiredQuantity - item.quantity} szt., aby aktywować cenę promocyjną)`
+        : '';
+      lines.push(
+        `☐ ${item.name} × ${item.quantity} — ${formatGrosze(chargedGrosze)}${savings}${quantityHint}`,
+      );
+    }
+    lines.push('');
+  }
+
+  lines.push(
+    `Razem: ${formatGrosze(summary.totalPriceGrosze)} | Szacowana oszczędność: ${formatGrosze(summary.totalSavingsGrosze)}`,
+  );
+  return lines.join('\n');
+}
 
 export type ShoppingListStorageError =
   'unavailable' | 'read-failed' | 'write-failed' | 'invalid-data';

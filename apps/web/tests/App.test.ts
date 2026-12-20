@@ -78,7 +78,14 @@ test('renders source prices and detected conditions with a warning', () => {
   assert.ok(html.includes('Ilość:'));
   assert.ok(html.includes('200'));
   assert.ok(html.includes('<s>6,99 zł</s>'));
-  assert.ok(html.includes(item.sourceUrl));
+  assert.ok(html.includes(`href="${item.sourceUrl}"`));
+  assert.ok(html.includes('aria-label="Źródła oferty"'));
+  assert.ok(html.includes('target="_blank" rel="noopener noreferrer"'));
+  const validityRow = html.match(
+    /<div class="mt-1 text-body-secondary promotion-validity-date-row">[\s\S]*?<\/div>/,
+  )?.[0];
+  assert.ok(validityRow?.includes('Ważne:'));
+  assert.ok(validityRow?.includes('aria-label="Źródła oferty"'));
   assert.ok(html.includes('Brak zdjęcia'));
 
   // Matched image from our API wins over the Blix link and loads lazily.
@@ -284,6 +291,137 @@ test('uses selected promotion date in API query', () => {
   } finally {
     client.clear();
     vi.unstubAllGlobals();
+  }
+});
+
+test('opens, dismisses, and safely links multiple offer sources', async () => {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  const multiSourceOffer = SourceOfferSchema.parse({
+    id: 'multi-source-offer',
+    store: 'lidl',
+    name: 'Oferta z wieloma źródłami',
+    category: null,
+    priceRegular: null,
+    reportedPrice: 2,
+    priceBasis: 'unknown',
+    unit: null,
+    unitQuantity: null,
+    conditions: null,
+    requiresApp: null,
+    imageUrl: null,
+    sourceUrl: 'https://example.com/leaflet/123/',
+    sourceName: 'Gazetka Lidl Main',
+    validFrom: '2026-11-09',
+    validTo: '2026-11-14',
+    reviewRequired: true,
+    recheckDue: false,
+    leafletId: '123',
+    pageNumber: 1,
+    sources: [
+      {
+        id: 'source-a',
+        sourceUrl: 'https://example.com/leaflet/123/#page=2',
+        sourceName: 'Gazetka Lidl A',
+        leafletId: '123',
+        pageNumber: 2,
+      },
+      {
+        id: 'source-z',
+        sourceUrl: 'https://example.com/leaflet/123/?page=3',
+        sourceName: 'Gazetka Lidl Z',
+        leafletId: '123',
+        pageNumber: 3,
+      },
+      {
+        id: 'source-z-duplicate',
+        sourceUrl: 'https://example.com/leaflet/123/?page=3',
+        sourceName: 'Duplikat Lidl Z',
+        leafletId: '123',
+        pageNumber: 3,
+      },
+      {
+        id: 'source-path',
+        sourceUrl: 'https://example.com/leaflet/123/page/4',
+        sourceName: 'Gazetka Lidl Main',
+        leafletId: '123',
+        pageNumber: 4,
+      },
+    ],
+  });
+  const queryKey = ['offers', withSelectedDate('page=1&pageSize=48&sort=price')];
+  client.setQueryData(queryKey, { items: [multiSourceOffer], total: 1 });
+  const container = dom.window.document.getElementById('root')!;
+  let unmount: (() => void) | undefined;
+
+  vi.stubGlobal('window', dom.window);
+  vi.stubGlobal('document', dom.window.document);
+  vi.stubGlobal('navigator', dom.window.navigator);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+
+  try {
+    const { createRoot } = await import('react-dom/client');
+    const root = createRoot(container);
+    unmount = () => root.unmount();
+    await act(async () => {
+      root.render(createElement(QueryClientProvider, { client }, createElement(App)));
+    });
+
+    const trigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Źródła oferty"]',
+    )!;
+    assert.equal(trigger.textContent, '3');
+    await act(async () => trigger.click());
+
+    const popover = container.querySelector('[aria-label="Źródła oferty"][role="group"]')!;
+    const links = [...popover.querySelectorAll('a')];
+    assert.deepEqual(
+      links.map((link) => [link.textContent, link.getAttribute('href'), link.target, link.rel]),
+      [
+        [
+          'Gazetka Lidl A — str. 2 ↗',
+          'https://example.com/leaflet/123/#page=2',
+          '_blank',
+          'noopener noreferrer',
+        ],
+        [
+          'Gazetka Lidl Z — str. 3 ↗',
+          'https://example.com/leaflet/123/?page=3',
+          '_blank',
+          'noopener noreferrer',
+        ],
+        [
+          'Gazetka Lidl Main — str. 4 ↗',
+          'https://example.com/leaflet/123/page/4',
+          '_blank',
+          'noopener noreferrer',
+        ],
+      ],
+    );
+
+    await act(async () => trigger.click());
+    assert.equal(container.querySelector('.offer-sources-popover'), null);
+    await act(async () => trigger.click());
+    await act(async () => {
+      dom.window.document.body.dispatchEvent(
+        new dom.window.MouseEvent('mousedown', { bubbles: true }),
+      );
+    });
+    assert.equal(container.querySelector('.offer-sources-popover'), null);
+    await act(async () => trigger.click());
+    await act(async () => {
+      dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    assert.equal(container.querySelector('.offer-sources-popover'), null);
+  } finally {
+    const cleanup = unmount;
+    if (cleanup) await act(async () => cleanup());
+    client.clear();
+    vi.unstubAllGlobals();
+    dom.window.close();
   }
 });
 

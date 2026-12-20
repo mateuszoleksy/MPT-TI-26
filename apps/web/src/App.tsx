@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
+  calculateShoppingListSummary,
   detectedConditionLabels,
   deduplicateOffers,
+  formatShoppingListAsChecklist,
   getQuickCategoryLabel,
+  getShoppingListRequiredQuantity,
   warsawDate,
   type QuickCategory,
   type SourceOffer as Offer,
@@ -18,6 +21,50 @@ import { AuthNav } from './components/AuthNav';
 function formatPrice(value: number): string {
   return value.toFixed(2).replace('.', ',') + ' zł';
 }
+
+function offerRequiredQuantity(offer: Offer): number {
+  const record = (value: unknown): Record<string, unknown> | null =>
+    value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+  const unwrap = (value: unknown) => record(value)?.value ?? value;
+  const positiveQuantity = (value: unknown) =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value > 1 ? value : null;
+  const promotion = record(offer.promotion);
+  const knownQuantity =
+    positiveQuantity(unwrap(promotion?.minQuantity)) ??
+    positiveQuantity(unwrap(promotion?.minimumQuantity)) ??
+    positiveQuantity(unwrap(promotion?.priceQuantity));
+  if (knownQuantity) return knownQuantity;
+
+  const rule = record(unwrap(promotion?.multiBuy));
+  if (rule?.kind === 'minimum-quantity' || rule?.kind === 'quantity-discount') {
+    const quantity = positiveQuantity(rule.quantity);
+    if (quantity) return quantity;
+  }
+  if (rule?.kind === 'buy-get') {
+    const quantity = positiveQuantity(
+      (typeof rule.paid === 'number' ? rule.paid : 0) +
+        (typeof rule.free === 'number' ? rule.free : 0),
+    );
+    if (quantity) return quantity;
+  }
+  if (rule?.kind === 'nth-discount') {
+    const quantity = positiveQuantity(rule.position);
+    if (quantity) return quantity;
+  }
+
+  const conditions = `${offer.conditions ?? ''} ${detectedConditionLabels(offer).join(' ')}`;
+  const quantities = [...conditions.matchAll(/\bprzy\s+zakupie\s+(\d+)/gi)].map((match) =>
+    Number(match[1]),
+  );
+  return quantities.reduce((required, quantity) =>
+    Number.isSafeInteger(quantity) && quantity > required ? quantity : required,
+  1);
+}
+
+const currencyFormatter = new Intl.NumberFormat('pl-PL', {
+  style: 'currency',
+  currency: 'PLN',
+});
 
 const urlParams = () =>
   new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
@@ -34,6 +81,162 @@ function initialDate(): string {
 }
 
 type PageToken = number | 'ellipsis';
+
+type OfferSourceLink = {
+  id: string;
+  sourceUrl: string;
+  sourceName?: string;
+  pageNumber?: number;
+};
+
+function compareSourceText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function supportsTouchShare(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function'
+  );
+}
+
+function getUniqueOfferSources(offer: Offer): OfferSourceLink[] {
+  const sourceRecords =
+    offer.sources?.length
+      ? offer.sources
+      : [
+          {
+            id: offer.id,
+            sourceUrl: offer.sourceUrl,
+            sourceName: offer.sourceName,
+            pageNumber: offer.pageNumber,
+          },
+        ];
+  const sortedSources = [...sourceRecords].sort(
+    (left, right) =>
+      compareSourceText(left.sourceUrl, right.sourceUrl) ||
+      compareSourceText(left.id, right.id) ||
+      compareSourceText(left.sourceName ?? '', right.sourceName ?? ''),
+  );
+  const primarySource = sortedSources.find((source) => source.sourceUrl === offer.sourceUrl);
+  const remainingSources = new Map<string, OfferSourceLink>();
+
+  for (const source of sortedSources) {
+    if (!remainingSources.has(source.sourceUrl)) {
+      remainingSources.set(source.sourceUrl, source);
+    }
+  }
+
+  if (primarySource) {
+    remainingSources.delete(primarySource.sourceUrl);
+    remainingSources.set(primarySource.sourceUrl, primarySource);
+  }
+
+  return [...remainingSources.values()].sort(
+    (left, right) =>
+      Number(right.sourceUrl === offer.sourceUrl) - Number(left.sourceUrl === offer.sourceUrl) ||
+      compareSourceText(left.sourceUrl, right.sourceUrl),
+  );
+}
+
+function BookIcon() {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z" />
+      <path d="M4 5.5v16M8 7h8M8 10h8" />
+    </svg>
+  );
+}
+
+function OfferSources({
+  sources,
+  storeName,
+}: {
+  sources: OfferSourceLink[];
+  storeName: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+
+    document.addEventListener('mousedown', closeOnOutsideClick);
+    window.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('mousedown', closeOnOutsideClick);
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [open]);
+
+  const sourceLabel = (source: OfferSourceLink, index: number) =>
+    `${source.sourceName?.trim() || (sources.length === 1 ? `Gazetka ${storeName}` : `Gazetka ${index + 1}`)}${source.pageNumber ? ` — str. ${source.pageNumber}` : ''}`;
+
+  return (
+    <div className="offer-sources" ref={containerRef}>
+      {sources.length === 1 ? (
+        <a
+          className="offer-sources-trigger"
+          href={sources[0].sourceUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Źródła oferty"
+          title={sourceLabel(sources[0], 0)}
+        >
+          <BookIcon />
+        </a>
+      ) : (
+        <>
+          <button
+            type="button"
+            className="offer-sources-trigger"
+            aria-label="Źródła oferty"
+            aria-expanded={open}
+            aria-haspopup="dialog"
+            onClick={() => setOpen((current) => !current)}
+          >
+            <BookIcon />
+            <span aria-hidden="true">{sources.length}</span>
+          </button>
+          {open && (
+            <div className="offer-sources-popover" role="group" aria-label="Źródła oferty">
+              {sources.map((source, index) => (
+                <a
+                  key={source.id}
+                  href={source.sourceUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {sourceLabel(source, index)} <span aria-hidden="true">↗</span>
+                </a>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 
 function pageTokens(current: number, total: number): PageToken[] {
   if (total <= 7) return Array.from({ length: total }, (_, index) => index + 1);
@@ -383,16 +586,30 @@ export function App() {
             <span className="active-filters-label">Aktywne filtry</span>
             <div className="active-filter-list">
               {activeFilters.map((filter) => (
-                <button
+                <div
                   key={filter.key}
-                  type="button"
                   className="active-filter-chip"
-                  aria-label={`Usuń filtr ${filter.label}`}
-                  onClick={filter.onRemove}
                 >
-                  {filter.label}
-                  <span aria-hidden="true">×</span>
-                </button>
+                  <span className="active-filter-chip-label">{filter.label}</span>
+                  <button
+                    type="button"
+                    className="active-filter-chip-remove"
+                    aria-label={`Usuń filtr ${filter.label}`}
+                    onClick={filter.onRemove}
+                  >
+                    <svg
+                      width="10"
+                      height="10"
+                      viewBox="0 0 12 12"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                    >
+                      <path d="m3 3 6 6m0-6-6 6" />
+                    </svg>
+                  </button>
+                </div>
               ))}
               <button type="button" className="clear-all-filters" onClick={clearAllFilters}>
                 Wyczyść wszystkie
@@ -448,6 +665,8 @@ export function App() {
             const labels = detectedConditionLabels(o);
             const quantity =
               shoppingList.items.find((item) => item.offerId === o.id)?.quantity ?? 0;
+            const storeName = o.store === 'lidl' ? 'Lidl' : 'Biedronka';
+            const sources = getUniqueOfferSources(o);
 
             const priceSuffix = o.priceQuantity
               ? ` / ${new Intl.NumberFormat('pl-PL').format(
@@ -465,7 +684,7 @@ export function App() {
 
             return (
               <div key={o.id} className="col">
-                <div className="card h-100">
+                <div className="card h-100 offer-card">
                   <div className="shopping-offer-image">
                     <OfferImage key={o.imageMatch?.imagePath ?? o.imageUrl} offer={o} />
                     <button
@@ -487,6 +706,8 @@ export function App() {
                           pricePromo: o.reportedPrice,
                           priceRegular: o.priceRegular,
                           pricePrevious: o.pricePrevious ?? null,
+                          conditions: o.conditions,
+                          requiredQuantity: offerRequiredQuantity(o),
                           unit: o.unit,
                           unitQuantity: o.unitQuantity,
                           imageUrl: o.imageUrl,
@@ -582,26 +803,12 @@ export function App() {
 
                     {/* MPT26-21: daty i status promocji */}
                     <div className="mt-auto">
-                      <PromotionValidity period={o} onDate={selectedDate} />
+                      <PromotionValidity
+                        period={o}
+                        onDate={selectedDate}
+                        accessory={<OfferSources sources={sources} storeName={storeName} />}
+                      />
                     </div>
-                  </div>
-
-                  <div className="card-footer bg-transparent small">
-                    {(
-                      o.sources ?? [
-                        {
-                          id: o.id,
-                          sourceUrl: o.sourceUrl,
-                        },
-                      ]
-                    ).map((source, index) => (
-                      <span key={source.id}>
-                        {index > 0 && ' · '}
-                        <a href={source.sourceUrl} target="_blank" rel="noreferrer">
-                          {(o.sources?.length ?? 0) > 1 ? `Źródło ${index + 1}` : 'Sprawdź źródło'}
-                        </a>
-                      </span>
-                    ))}
                   </div>
                 </div>
               </div>
@@ -702,6 +909,62 @@ function ShoppingListDrawer({
   onClose: () => void;
   list: ShoppingList;
 }) {
+  const summary = calculateShoppingListSummary(list.items);
+  const [copied, setCopied] = useState(false);
+  const copyTimeoutRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copyTimeoutRef.current !== null) window.clearTimeout(copyTimeoutRef.current);
+    },
+    [],
+  );
+
+  const copyChecklistText = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      if (copyTimeoutRef.current !== null) window.clearTimeout(copyTimeoutRef.current);
+      copyTimeoutRef.current = window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const copyChecklist = () =>
+    copyChecklistText(formatShoppingListAsChecklist(list.items, summary));
+
+  const downloadChecklist = (text: string) => {
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = 'lista-zakupow.txt';
+    link.style.display = 'none';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
+  };
+
+  const shareChecklist = async () => {
+    const text = formatShoppingListAsChecklist(list.items, summary);
+    if (!supportsTouchShare()) {
+      downloadChecklist(text);
+      return;
+    }
+
+    try {
+      await navigator.share({ title: 'Lista zakupów — Promki dla studenta', text });
+    } catch (error) {
+      if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError')
+        return;
+      downloadChecklist(text);
+    }
+  };
+
+  const showShareButton = supportsTouchShare();
+
   return (
     <>
       <div
@@ -775,6 +1038,13 @@ function ShoppingListDrawer({
                   <strong>
                     {formatPrice(item.pricePromo)} <small>/ szt.</small>
                   </strong>
+                  {item.quantity < getShoppingListRequiredQuantity(item) && (
+                    <small className="shopping-quantity-hint">
+                      {item.priceRegular === null && item.pricePrevious === null
+                        ? `Brak ceny regularnej — pokazano cenę promocyjną (wymagane ${getShoppingListRequiredQuantity(item)} szt.)`
+                        : `Dodaj jeszcze ${getShoppingListRequiredQuantity(item) - item.quantity} szt., aby aktywować cenę promocyjną`}
+                    </small>
+                  )}
                   <div className="quantity-control">
                     <button
                       type="button"
@@ -817,17 +1087,73 @@ function ShoppingListDrawer({
         </div>
         {list.items.length > 0 && (
           <footer className="shopping-drawer-footer">
-            <span>
-              Szacunkowa suma{' '}
-              <strong>
-                {formatPrice(
-                  list.items.reduce((sum, item) => sum + item.pricePromo * item.quantity, 0),
+            <div className="shopping-summary">
+              <span className="shopping-total">
+                <span>Suma koszyka</span>
+                <strong>{currencyFormatter.format(summary.totalPriceGrosze / 100)}</strong>
+              </span>
+              <span className="shopping-savings">
+                <span>Szacowana oszczędność</span>
+                <strong>{currencyFormatter.format(summary.totalSavingsGrosze / 100)}</strong>
+                {summary.itemsWithKnownSavingsCount < summary.totalItemsCount && (
+                  <small>
+                    (obliczono dla {summary.itemsWithKnownSavingsCount} z {summary.totalItemsCount}{' '}
+                    produktów)
+                  </small>
                 )}
-              </strong>
-            </span>
-            <button type="button" className="btn btn-outline-danger" onClick={list.clear}>
-              Wyczyść listę
-            </button>
+              </span>
+            </div>
+            <div className="shopping-footer-actions">
+              <div className="shopping-export-actions">
+                <button type="button" className="btn btn-outline-success" onClick={copyChecklist}>
+                  {copied ? '✓ Skopiowano!' : 'Kopiuj'}
+                </button>
+                <button type="button" className="btn btn-success" onClick={shareChecklist}>
+                  {showShareButton ? (
+                    <>
+                      <svg
+                        width="16"
+                        height="16"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <circle cx="18" cy="5" r="3" />
+                        <circle cx="6" cy="12" r="3" />
+                        <circle cx="18" cy="19" r="3" />
+                        <path d="m8.7 10.5 6.6-4M8.7 13.5l6.6 4" />
+                      </svg>
+                      Udostępnij
+                    </>
+                  ) : (
+                    <>
+                      <svg
+                        width="16"
+                        height="16"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M12 3v12m0 0 4-4m-4 4-4-4" />
+                        <path d="M5 17v3h14v-3" />
+                      </svg>
+                      Pobierz .txt
+                    </>
+                  )}
+                </button>
+              </div>
+              <button type="button" className="btn btn-outline-danger" onClick={list.clear}>
+                Wyczyść listę
+              </button>
+            </div>
           </footer>
         )}
       </aside>

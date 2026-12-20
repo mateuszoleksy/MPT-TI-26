@@ -2,9 +2,11 @@ import { describe, expect, test } from 'vitest';
 import {
   SHOPPING_LIST_STORAGE_KEY,
   addShoppingListItem,
+  calculateShoppingListSummary,
   changeShoppingListItemQuantity,
   clearShoppingList,
   createEmptyShoppingList,
+  formatShoppingListAsChecklist,
   readShoppingList,
   removeShoppingListItem,
   setShoppingListItemQuantity,
@@ -39,6 +41,79 @@ const item = {
 };
 
 describe('shopping-list operations', () => {
+  test('uses the reference price until a multi-buy minimum quantity is reached', () => {
+    const multiBuyItem = (quantity: number) => ({
+      ...item,
+      pricePromo: 0.89,
+      priceRegular: 0.99,
+      pricePrevious: null,
+      conditions: 'Przy zakupie 4 szt.',
+      quantity,
+    });
+
+    const oneItem = multiBuyItem(1);
+    expect(calculateShoppingListSummary([oneItem])).toMatchObject({
+      totalPriceGrosze: 99,
+      totalSavingsGrosze: 0,
+    });
+
+    const fourItems = multiBuyItem(4);
+    const summary = calculateShoppingListSummary([fourItems]);
+    expect(summary).toMatchObject({
+      totalPriceGrosze: 356,
+      totalSavingsGrosze: 40,
+    });
+    expect(formatShoppingListAsChecklist([oneItem], calculateShoppingListSummary([oneItem]))).toContain(
+      '☐ Kawa mielona × 1 — 0,99 zł (dodaj jeszcze 3 szt., aby aktywować cenę promocyjną)',
+    );
+  });
+
+  test('summarizes prices in rounded grosze and prefers regular over previous price', () => {
+    const summary = calculateShoppingListSummary([
+      { ...item, pricePromo: 1.006, priceRegular: 2.005, pricePrevious: 3.99, quantity: 2 },
+      { ...item, offerId: 'offer-2', pricePromo: 0.995, priceRegular: null, pricePrevious: null, quantity: 3 },
+    ]);
+
+    expect(summary).toEqual({
+      totalPriceGrosze: 502,
+      totalSavingsGrosze: 200,
+      itemsWithKnownSavingsCount: 1,
+      totalItemsCount: 2,
+      totalQuantity: 5,
+    });
+  });
+
+  test('formats a checklist grouped by store with per-item and total savings', () => {
+    const items = [
+      { ...item, name: 'Rogalik croissant', pricePromo: 1.49, priceRegular: 1.79, quantity: 2 },
+      {
+        ...item,
+        offerId: 'offer-2',
+        name: 'Mleko',
+        store: 'lidl' as const,
+        pricePromo: 2.5,
+        priceRegular: null,
+        pricePrevious: null,
+        quantity: 2,
+      },
+    ];
+    const summary = calculateShoppingListSummary(items);
+
+    expect(formatShoppingListAsChecklist(items, summary)).toBe(
+      [
+        'Lista zakupów — Promki dla studenta',
+        '',
+        'Biedronka:',
+        '☐ Rogalik croissant × 2 — 2,98 zł (oszczędzasz 0,60 zł)',
+        '',
+        'Lidl:',
+        '☐ Mleko × 2 — 5,00 zł',
+        '',
+        'Razem: 7,98 zł | Szacowana oszczędność: 0,60 zł',
+      ].join('\n'),
+    );
+  });
+
   test('adds items and increases quantity when the same offer is added again', () => {
     const first = addShoppingListItem(createEmptyShoppingList(), item);
     const duplicate = addShoppingListItem(first, { ...item, quantity: 2 });

@@ -395,7 +395,7 @@ test('groups repeated offers across pages before counting and pagination', async
     offerKind: 'price-reduction',
     pricePrevious: 3.49,
     pageNumber: 10,
-    sourceUrl: 'https://blix.pl/sklep/lidl/gazetka/123/?pageNumber=10',
+    sourceUrl: 'https://blix.pl/sklep/lidl/gazetka/123/?page=10',
   };
   await saveSourceOffers(db, [
     a,
@@ -403,14 +403,30 @@ test('groups repeated offers across pages before counting and pagination', async
       ...a,
       id: 'b',
       pageNumber: 11,
-      sourceUrl: 'https://blix.pl/sklep/lidl/gazetka/123/?pageNumber=11',
+      sourceUrl: 'https://blix.pl/sklep/lidl/gazetka/123/#page=11',
     },
-    row('c', 'lidl', 3.99),
+    {
+      ...a,
+      id: 'c',
+      pageNumber: 12,
+      sourceUrl: 'https://blix.pl/sklep/lidl/gazetka/123/page/12',
+    },
+    {
+      ...a,
+      id: 'duplicate-page',
+      sourceUrl: 'https://blix.pl/sklep/lidl/gazetka/123/?page=10',
+    },
+    row('other', 'lidl', 3.99),
   ]);
   const result = await listSourceOffers(db, filters({ pageSize: 1 }));
   expect(result.total).toBe(2);
-  expect(result.items[0].sources?.map((s) => s.pageNumber)).toEqual([10, 11]);
-  expect(await actual.select().from(schema.offerCandidates)).toHaveLength(3);
+  expect(result.items[0].sources?.map((s) => s.sourceUrl)).toEqual([
+    'https://blix.pl/sklep/lidl/gazetka/123/?page=10',
+    'https://blix.pl/sklep/lidl/gazetka/123/#page=11',
+    'https://blix.pl/sklep/lidl/gazetka/123/page/12',
+  ]);
+  expect(result.items[0].sources?.map((s) => s.pageNumber)).toEqual([10, 11, 12]);
+  expect(await actual.select().from(schema.offerCandidates)).toHaveLength(5);
 });
 
 test('keeps different variants, quantities, terms, dates and incomplete offers separate', async () => {
@@ -688,10 +704,25 @@ test('paginates search results after relevance ranking and respects price/validT
 test('ranks ser as the main product ahead of products with cheese as an ingredient', async () => {
   await saveSourceOffers(db, [
     row('cheese-main', 'lidl', 8.99, 'Ser żółty Gouda'),
+    row('cheese-white', 'lidl', 4.99, 'Sery białe twarogowe'),
     row('cheese-ingredient', 'lidl', 2.49, 'Bułka z serem'),
+    row('curd', 'lidl', 3.99, 'Twaróg półtłusty'),
   ]);
+  const expected = ['cheese-main', 'cheese-white', 'cheese-ingredient'];
   const result = await listSourceOffers(db, filters({ q: 'ser', sort: 'relevance' }));
-  expect(result.items.map((item) => item.id)).toEqual(['cheese-main', 'cheese-ingredient']);
+  expect(result.items.map((item) => item.id)).toEqual(expected);
+
+  const dairy = await listSourceOffers(
+    db,
+    filters({ q: 'ser', quickCategory: 'dairy', sort: 'relevance' }),
+  );
+  expect(dairy.items.map((item) => item.id)).toEqual(expected);
+
+  const emptyCategory = await listSourceOffers(
+    db,
+    filters({ q: 'ser', quickCategory: '', sort: 'relevance' }),
+  );
+  expect(emptyCategory.items.map((item) => item.id)).toEqual(expected);
 });
 
 test('deduplicates offers by product, store, price, and validity while preserving the best OCR data', async () => {
@@ -768,7 +799,9 @@ test('keeps offers with different package, promotion conditions, or app requirem
 
   const result = await listSourceOffers(db, filters());
   expect(result.total).toBe(7);
-  expect(result.items.find((item) => item.id === 'base')?.sources).toHaveLength(2);
+  const groupedOffer = result.items.find((item) => item.id === 'base')!;
+  expect(groupedOffer.sources).toHaveLength(1);
+  expect(groupedOffer.sources?.[0].sourceUrl).toBe(groupedOffer.sourceUrl);
 });
 
 test('maps a deduplicated image using the offer ID that owns the image match', async () => {
