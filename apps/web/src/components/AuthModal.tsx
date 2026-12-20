@@ -11,6 +11,7 @@ export function AuthModal({ mode, onModeChange, onClose }: Props) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
 
   const submit = useMutation({
     mutationFn: () =>
@@ -54,16 +55,42 @@ export function AuthModal({ mode, onModeChange, onClose }: Props) {
       <label htmlFor={`auth-${id}`} className="form-label">
         {label}
       </label>
-      <input
-        id={`auth-${id}`}
-        type={type}
-        autoComplete={autoComplete}
-        className={`form-control ${fieldError(id) ? 'is-invalid' : ''}`}
-        value={value}
-        disabled={submit.isPending}
-        onChange={(e) => set(e.target.value)}
-      />
-      {fieldError(id) && <div className="invalid-feedback">{fieldError(id)}</div>}
+      <div className="input-group has-validation">
+        <input
+          id={`auth-${id}`}
+          type={type === 'password' && showPassword ? 'text' : type}
+          autoComplete={autoComplete}
+          className={`form-control ${fieldError(id) ? 'is-invalid' : ''}`}
+          value={value}
+          disabled={submit.isPending}
+          onChange={(e) => set(e.target.value)}
+        />
+        {type === 'password' && (
+          <button
+            type="button"
+            className="btn btn-outline-secondary"
+            aria-label={showPassword ? 'Ukryj hasło' : 'Pokaż hasło'}
+            aria-pressed={showPassword}
+            title={showPassword ? 'Ukryj hasło' : 'Pokaż hasło'}
+            onClick={() => setShowPassword(!showPassword)}
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              aria-hidden="true"
+            >
+              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+              <circle cx="12" cy="12" r="3" />
+              {showPassword && <path d="M4 4l16 16" />}
+            </svg>
+          </button>
+        )}
+        {fieldError(id) && <div className="invalid-feedback">{fieldError(id)}</div>}
+      </div>
     </div>
   );
 

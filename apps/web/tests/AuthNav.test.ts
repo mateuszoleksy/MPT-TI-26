@@ -76,6 +76,11 @@ test('registers, shows the user, logs out and shows login errors (mock API)', as
 
     await act(async () => button('Zaloguj').click());
     expect($('#auth-name')).toBeNull();
+    expect($('#auth-password')!.getAttribute('type')).toBe('password');
+    await act(async () => $('[aria-label="Pokaż hasło"]')!.click());
+    expect($('#auth-password')!.getAttribute('type')).toBe('text');
+    await act(async () => $('[aria-label="Ukryj hasło"]')!.click());
+    expect($('#auth-password')!.getAttribute('type')).toBe('password');
     await act(async () => {
       type('#auth-email', 'anna@example.com');
       type('#auth-password', 'zlehaslo');
