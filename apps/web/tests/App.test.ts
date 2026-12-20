@@ -294,6 +294,9 @@ test('keeps search modal input focused and applies its draft on submit', async (
   const fetchMock = vi.fn(
     (_url: RequestInfo | URL, _options?: RequestInit) => new Promise<Response>(() => {}),
   );
+  // the navbar also asks /api/auth/me, count only offer requests
+  const offerCalls = () =>
+    fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/offers')).length;
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
@@ -332,13 +335,16 @@ test('keeps search modal input focused and applies its draft on submit', async (
 
     assert.equal(dom.window.document.activeElement, input);
     assert.equal(container.querySelector('input[placeholder="Czego szukasz?"]'), input);
-    assert.equal(fetchMock.mock.calls.length, 1);
+    assert.equal(offerCalls(), 1);
     assert.equal(dom.window.location.search, '');
 
     const submit = container.querySelector<HTMLButtonElement>('.modal-show-results')!;
     await act(async () => submit.click());
-    assert.equal(fetchMock.mock.calls.length, 2);
-    assert.equal(fetchMock.mock.calls[0][1]?.signal?.aborted, true);
+    assert.equal(offerCalls(), 2);
+    const offerRequests = fetchMock.mock.calls.filter(([url]) =>
+      String(url).includes('/api/offers'),
+    );
+    assert.equal(offerRequests[0][1]?.signal?.aborted, true);
     assert.equal(dom.window.location.search, '?q=kawa&sort=relevance');
     assert.equal(dom.window.location.pathname, '/');
   } finally {

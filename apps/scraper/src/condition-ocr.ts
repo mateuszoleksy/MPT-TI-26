@@ -28,7 +28,7 @@ type ReadRegions = (items: RegionRequest[], pages: OcrRegion[]) => Promise<OcrRe
 
 function reuseVersion() {
   // Bump when OCR models, crop extraction, or page-condition rules change.
-  return `rapidocr-1.4.4:page-context-v1:${process.env.OCR_PAGE_MAX_SIDE ?? '0'}`;
+  return `rapidocr-1.4.4:page-context-v2:det1600-nocls:${process.env.OCR_PAGE_MAX_SIDE ?? '0'}`;
 }
 
 export function createOcrSession(cacheDirectory: string) {

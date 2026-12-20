@@ -85,6 +85,32 @@ class CacheTests(unittest.TestCase):
             self.assertEqual(raw, self.png('blue'))
             self.assertEqual(json.loads((cache / (key + '.http.json')).read_text())['etag'], 'version-2')
 
+    def test_uses_configured_fetch_delay_with_jitter(self):
+        import promotion_ocr
+
+        with tempfile.TemporaryDirectory() as directory:
+            response = MagicMock()
+            response.__enter__.return_value = response
+            response.url = self.url
+            response.read.return_value = self.png('blue')
+            response.headers = {}
+            sleep = MagicMock()
+            with patch.dict(os.environ, {'OCR_FETCH_DELAY': '0.4'}), \
+                    patch.object(promotion_ocr.random, 'uniform', return_value=0.1):
+                cached_page(self.url, Path(directory), opener=lambda *a, **k: response, sleep=sleep)
+            sleep.assert_called_once_with(0.5)
+
+    def test_rejects_invalid_fetch_delay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict(os.environ, {'OCR_FETCH_DELAY': '0'}):
+                with self.assertRaisesRegex(ValueError, 'OCR_FETCH_DELAY'):
+                    cached_page(
+                        self.url,
+                        Path(directory),
+                        opener=MagicMock(),
+                        sleep=MagicMock(),
+                    )
+
     def test_rejects_unexpected_image_hosts(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(ValueError):
@@ -183,6 +209,7 @@ class CropCacheTests(unittest.TestCase):
             self.assertEqual([row['id'] for row in results], ['first', 'second'])
             factory.assert_called_once_with(
                 intra_op_num_threads=4, inter_op_num_threads=2, det_limit_side_len=1600,
+                use_cls=False,
             )
             self.assertEqual(engine.call_count, 2)
 

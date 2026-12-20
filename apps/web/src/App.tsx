@@ -13,6 +13,7 @@ import { OfferImage } from './components/OfferImage';
 import { SearchModal, type SearchFilters } from './components/SearchModal';
 import { useShoppingList } from './hooks/useShoppingList';
 import './shopping-list.css';
+import { AuthNav } from './components/AuthNav';
 
 function formatPrice(value: number): string {
   return value.toFixed(2).replace('.', ',') + ' zł';
@@ -301,58 +302,61 @@ export function App() {
       <nav className="navbar bg-white border-bottom mb-4">
         <div className="container">
           <span className="navbar-brand fw-bold mb-0">Promki dla studenta</span>
-          <span className="text-body-secondary small d-none d-md-inline">
-            Promocje z Biedronki i Lidla w jednym miejscu
-          </span>
-          <button
-            ref={searchTriggerRef}
-            type="button"
-            className={`search-launcher ${activeFilters.length ? 'has-active-filters' : ''}`}
-            aria-label="Szukaj promocji (Ctrl+K)"
-            onClick={() => setSearchOpen(true)}
-          >
-            <svg
-              width="19"
-              height="19"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              aria-hidden="true"
-            >
-              <circle cx="10.8" cy="10.8" r="6.8" />
-              <path d="m16 16 4.5 4.5" />
-            </svg>
-            <span className="search-launcher-label">Szukaj promocji…</span>
-            <kbd className="search-launcher-shortcut">Ctrl K</kbd>
-            {activeFilters.length > 0 && (
-              <span className="search-launcher-status" aria-hidden="true" />
-            )}
-          </button>
-          <button
-            type="button"
-            className="btn btn-outline-success shopping-trigger"
-            aria-label={`Otwórz listę zakupów (${shoppingList.totalQuantity})`}
-            onClick={() => setDrawerOpen(true)}
-          >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              aria-hidden="true"
-            >
-              <path d="M3 4h2l2.2 11.2a2 2 0 0 0 2 1.6h8.6a2 2 0 0 0 1.9-1.4L22 8H6" />
-              <circle cx="10" cy="21" r="1" />
-              <circle cx="18" cy="21" r="1" />
-            </svg>
-            <span className="d-none d-sm-inline">Lista zakupów</span>
-            <span className="shopping-count" aria-live="polite">
-              {shoppingList.totalQuantity}
+          <div className="d-flex align-items-center gap-3">
+            <span className="text-body-secondary small d-none d-xl-inline">
+              Promocje z Biedronki i Lidla w jednym miejscu
             </span>
-          </button>
+            <button
+              ref={searchTriggerRef}
+              type="button"
+              className={`search-launcher ${activeFilters.length ? 'has-active-filters' : ''}`}
+              aria-label="Szukaj promocji (Ctrl+K)"
+              onClick={() => setSearchOpen(true)}
+            >
+              <svg
+                width="19"
+                height="19"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                aria-hidden="true"
+              >
+                <circle cx="10.8" cy="10.8" r="6.8" />
+                <path d="m16 16 4.5 4.5" />
+              </svg>
+              <span className="search-launcher-label">Szukaj promocji…</span>
+              <kbd className="search-launcher-shortcut">Ctrl K</kbd>
+              {activeFilters.length > 0 && (
+                <span className="search-launcher-status" aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline-success shopping-trigger"
+              aria-label={`Otwórz listę zakupów (${shoppingList.totalQuantity})`}
+              onClick={() => setDrawerOpen(true)}
+            >
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                aria-hidden="true"
+              >
+                <path d="M3 4h2l2.2 11.2a2 2 0 0 0 2 1.6h8.6a2 2 0 0 0 1.9-1.4L22 8H6" />
+                <circle cx="10" cy="21" r="1" />
+                <circle cx="18" cy="21" r="1" />
+              </svg>
+              <span className="d-none d-sm-inline">Lista zakupów</span>
+              <span className="shopping-count" aria-live="polite">
+                {shoppingList.totalQuantity}
+              </span>
+            </button>
+            <AuthNav />
+          </div>
         </div>
       </nav>
 

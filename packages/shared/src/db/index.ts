@@ -307,7 +307,7 @@ export async function listSourceOffers(db: Database, filters: OfferFilters, now 
         });
       };
 
-      if (filters.q) {
+      if (filters.q || filters.quickCategory) {
         const groupedRows = await tx
           .select({
             payload: grouped.payload,
