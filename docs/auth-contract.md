@@ -91,3 +91,31 @@ Kody w `AuthErrorCodeSchema`: `VALIDATION_ERROR` (`400`), `EMAIL_TAKEN` (`409`),
 - Importujcie `AUTH_ROUTES` i typy z `@promo/shared`.
 - Publiczne oferty działają bez konta.
 - Widoki chronione sprawdzają `GET /api/auth/me` i przy `401` przekierowują na logowanie.
+
+## Ochrona tras i widoków (MPT26-105)
+
+### Frontend
+
+- `/` – publiczna wyszukiwarka ofert.
+- `/konto` – chroniony widok danych użytkownika.
+- `/logowanie` – formularz logowania z powrotem do widoku konta.
+
+Chroniony widok korzysta z istniejącego `GET /api/auth/me`.
+Brak sesji lub jej wygaśnięcie powodują przekierowanie na logowanie.
+Sesja jest sprawdzana ponownie co 30 sekund oraz po powrocie do okna aplikacji.
+Błąd weryfikacji sesji blokuje dostęp do chronionego widoku.
+
+### Backend
+
+Funkcja `withAuthenticatedUser` w `apps/api/src/auth-guard.ts`
+umożliwia zabezpieczenie wybranych endpointów Fastify.
+
+Przyjmuje funkcję weryfikującą rzeczywistą sesję oraz właściwy handler
+endpointu. Obsługuje odpowiedzi 401 dla braku lub wygaśnięcia sesji
+oraz 500 w przypadku błędu jej weryfikacji.
+
+Mechanizm został przetestowany z symulowanym resolverem sesji.
+Podłączenie rzeczywistego resolvera i wybór chronionych endpointów
+pozostają do wykonania po zakończeniu MPT26-103.
+
+Publiczne endpointy ofert i healthcheck pozostają dostępne bez logowania.
