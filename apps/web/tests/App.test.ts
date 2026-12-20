@@ -291,7 +291,10 @@ test('keeps search input focused while typing and debounces API and URL updates'
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: 'http://localhost/',
   });
-  const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+  const fetchMock = vi.fn((_url: string) => new Promise<Response>(() => {}));
+  // the navbar also asks /api/auth/me, count only offer requests
+  const offerCalls = () =>
+    fetchMock.mock.calls.filter(([url]) => url.includes('/api/offers')).length;
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
@@ -328,7 +331,7 @@ test('keeps search input focused while typing and debounces API and URL updates'
 
     assert.equal(dom.window.document.activeElement, input);
     assert.equal(container.querySelector('input[placeholder="Szukaj, np. kawa"]'), input);
-    assert.equal(fetchMock.mock.calls.length, 1);
+    assert.equal(offerCalls(), 1);
     assert.equal(dom.window.location.search, '');
 
     await act(async () => {
@@ -337,7 +340,7 @@ test('keeps search input focused while typing and debounces API and URL updates'
 
     assert.equal(dom.window.document.activeElement, input);
     assert.equal(container.querySelector('input[placeholder="Szukaj, np. kawa"]'), input);
-    assert.equal(fetchMock.mock.calls.length, 2);
+    assert.equal(offerCalls(), 2);
     assert.equal(dom.window.location.search, '?q=kawa');
     assert.equal(dom.window.location.pathname, '/');
   } finally {
