@@ -1,0 +1,110 @@
+# Production stack on the Azure VM. Variables come from /srv/promo/.env, created by cloud-init on first boot.
+
+name: promo
+
+x-restart: &restart
+  restart: unless-stopped
+
+x-database-url: &database-url postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+
+services:
+  caddy:
+    <<: *restart
+    image: caddy:2.10-alpine
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN missing in .env}
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/data:/data
+      - ./caddy/config:/config
+    depends_on:
+      - web
+
+  web:
+    <<: *restart
+    image: ${IMAGE_PREFIX}-web:${IMAGE_TAG:-latest}
+    depends_on:
+      api: { condition: service_healthy }
+
+  api:
+    <<: *restart
+    image: ${IMAGE_PREFIX}-api:${IMAGE_TAG:-latest}
+    environment:
+      DATABASE_URL: *database-url
+      AUTH_SESSION_SECRET: ${AUTH_SESSION_SECRET}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
+      CORS_ORIGIN: ${CORS_ORIGIN}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/api/health', { signal: AbortSignal.timeout(12000) }).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 15s
+      retries: 3
+      start_period: 20s
+
+  # One-shot; runs on every deploy before the api starts
+  migrate:
+    image: ${IMAGE_PREFIX}-api:${IMAGE_TAG:-latest}
+    restart: 'no'
+    environment:
+      DATABASE_URL: *database-url
+    command: ['node', 'packages/shared/dist/db/migrate.js']
+    depends_on:
+      db: { condition: service_healthy }
+
+  scraper:
+    <<: *restart
+    image: ${IMAGE_PREFIX}-scraper:${IMAGE_TAG:-latest}
+    environment:
+      DATABASE_URL: *database-url
+      SCRAPE_CRON: ${SCRAPE_CRON:-0 6 * * *}
+      SCRAPE_TZ: ${SCRAPE_TZ:-Europe/Warsaw}
+    depends_on:
+      db: { condition: service_healthy }
+    stop_grace_period: 2m
+
+  # Started only by the promo-ocr.timer systemd unit (nightly):
+  #   docker compose --profile worker run --rm ocr
+  ocr:
+    profiles: ['worker']
+    image: ${IMAGE_PREFIX}-ocr:${IMAGE_TAG:-latest}
+    init: true
+    # Leave half a vCPU for the website while OCR runs
+    cpus: 1.5
+    environment:
+      DATABASE_URL: *database-url
+      OCR_THREADS: ${OCR_THREADS:-2}
+      OCR_REUSE_UNCHANGED: ${OCR_REUSE_UNCHANGED:-1}
+      OCR_PAGE_MAX_SIDE: ${OCR_PAGE_MAX_SIDE:-1280}
+      OCR_PREFETCH_PAGES: ${OCR_PREFETCH_PAGES:-1}
+      OCR_FETCH_DELAY: ${OCR_FETCH_DELAY:-0.4}
+    volumes:
+      - ./data/ocr:/data
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  db:
+    <<: *restart
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing in .env}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    shm_size: 256mb
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      retries: 10

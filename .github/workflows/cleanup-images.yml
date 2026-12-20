@@ -1,0 +1,53 @@
+name: Clean up old images
+
+# Keeps the 10 newest tagged versions of each GHCR package, plus anything tagged `latest`
+# or with a version (0.3.0, v1.2). Untagged versions are never touched.
+# Requires: each package -> Package settings -> Manage Actions access -> this repo with role Admin.
+on:
+  schedule:
+    - cron: '30 3 * * 1' # Mondays 03:30 UTC
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only list what would be deleted'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      KEEP: 10
+      DRY_RUN: ${{ inputs.dry_run || 'false' }}
+    steps:
+      - run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY_OWNER}"
+          repo="${GITHUB_REPOSITORY#*/}"
+          for app in api web scraper ocr; do
+            pkg="${repo,,}-$app"
+            echo "== $pkg"
+            gh api --paginate "/users/$owner/packages/container/$pkg/versions" > "$pkg.json" \
+              || { echo "package not found, skipping"; continue; }
+            jq -rs --argjson keep "$KEEP" '
+              add
+              | map({id, created_at, tags: .metadata.container.tags})
+              | map(select(.tags | length > 0))
+              | sort_by(.created_at) | reverse
+              | .[$keep:]
+              | map(select(.tags | any(test("^(latest|v?[0-9]+\\.[0-9]+(\\.[0-9]+)?)$")) | not))
+              | .[] | "\(.id) \(.tags | join(","))"' "$pkg.json" |
+            while read -r id tags; do
+              if [[ $DRY_RUN == true ]]; then
+                echo "would delete $id ($tags)"
+              else
+                echo "deleting $id ($tags)"
+                gh api -X DELETE "/users/$owner/packages/container/$pkg/versions/$id"
+              fi
+            done
+          done

@@ -1,9 +1,9 @@
 name: CI
 
+# Pushes to main run this through release.yml (workflow_call), so CI gates the deploy
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -38,14 +38,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [api, web, scraper]
+        include:
+          - { app: api, dockerfile: apps/api/Dockerfile }
+          - { app: web, dockerfile: apps/web/Dockerfile }
+          - { app: scraper, dockerfile: apps/scraper/Dockerfile }
+          - { app: ocr, dockerfile: apps/scraper/Dockerfile.ocr }
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
         with:
           context: .
-          file: apps/${{ matrix.app }}/Dockerfile
+          file: ${{ matrix.dockerfile }}
           push: false
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: type=gha,mode=max,scope=${{ matrix.app }}

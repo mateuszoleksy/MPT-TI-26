@@ -1,27 +1,41 @@
-name: Release Docker images
+name: Release
 
-# Push a tag like v0.1.0 to publish images to GitHub Container Registry:
-#   git tag v0.1.0 && git push origin v0.1.0
+# push to main  -> CI -> build & push images (sha-<short>) -> deploy to Azure VM -> tag `latest`
+# tag v*.*.*    -> add version tags to the already built sha image (no rebuild, no deploy)
+# manual run    -> image_tag empty: same as a push to main; image_tag set: deploy that tag (rollback)
 on:
   push:
+    branches: [main]
     tags: ['v*.*.*']
   workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Existing image tag to deploy, e.g. sha-1a2b3c4 or latest (empty = build and deploy main)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
+  ci:
+    if: github.ref_type == 'branch' && inputs.image_tag == ''
+    uses: ./.github/workflows/ci.yml
+
   publish:
     name: Publish ${{ matrix.app }}
+    needs: ci
     runs-on: ubuntu-latest
-    # Tags publish to production; manual runs go to staging (see README → CI/CD)
-    environment:
-      name: ${{ startsWith(github.ref, 'refs/tags/') && 'production' || 'staging' }}
-      url: ${{ github.server_url }}/${{ github.repository }}/packages
+    permissions:
+      contents: read
+      packages: write
     strategy:
       matrix:
-        app: [api, web, scraper]
+        include:
+          - { app: api, dockerfile: apps/api/Dockerfile }
+          - { app: web, dockerfile: apps/web/Dockerfile }
+          - { app: scraper, dockerfile: apps/scraper/Dockerfile }
+          - { app: ocr, dockerfile: apps/scraper/Dockerfile.ocr }
     steps:
       - uses: actions/checkout@v4
 
@@ -40,18 +54,134 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.IMAGE }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=sha
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/') }}
+          # sha-<7 chars>; `latest` is set only after a healthy deploy (promote job)
+          tags: type=sha
 
       - uses: docker/build-push-action@v6
         with:
           context: .
-          file: apps/${{ matrix.app }}/Dockerfile
+          file: ${{ matrix.dockerfile }}
           push: true
+          # No attestation manifests: they are stored as untagged GHCR versions that the
+          # tagged image depends on, which makes cleaning up old versions unsafe
+          provenance: false
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: type=gha,mode=max,scope=${{ matrix.app }}
+
+  deploy:
+    name: Deploy to Azure VM
+    needs: publish
+    # Runs after a successful publish, or on a manual run with an existing image tag (publish skipped)
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      (needs.publish.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.image_tag != ''))
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.APP_URL }}
+    # Never cancel a deploy halfway; queued pushes collapse to the newest one
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: tag
+        env:
+          INPUT_TAG: ${{ inputs.image_tag }}
+        run: |
+          tag="${INPUT_TAG:-sha-${GITHUB_SHA::7}}"
+          [[ $tag =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::invalid image tag: $tag"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Ship deploy files and run deploy.sh on the VM
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+          VM: ${{ vars.AZURE_VM_NAME }}
+        run: |
+          # The compose file, Caddyfile and deploy.sh from this commit are embedded in the script
+          {
+            echo 'set -euo pipefail'
+            echo 'cd /srv/promo'
+            for pair in docker-compose.prod.yml:docker-compose.yml Caddyfile:Caddyfile deploy.sh:deploy.sh; do
+              echo "echo '$(base64 -w0 "deploy/${pair%%:*}")' | base64 -d > ${pair##*:}"
+            done
+            echo 'chmod +x deploy.sh'
+            echo "./deploy.sh '$TAG' 2>&1"
+          } > run.sh
+
+          # run-command does not return the script's exit code, so check the result marker instead
+          out=$(az vm run-command invoke -g "$RG" -n "$VM" --command-id RunShellScript \
+            --scripts @run.sh --query 'value[0].message' -o tsv)
+          echo "$out"
+          if ! grep -q 'DEPLOY_RESULT=ok' <<<"$out"; then
+            grep -q 'DEPLOY_RESULT=rolled_back' <<<"$out" \
+              && echo "::error::$TAG was unhealthy; the VM was rolled back to the previous release" \
+              || echo "::error::Deploy of $TAG failed"
+            exit 1
+          fi
+
+      - name: Smoke test through the public domain (Caddy + TLS)
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+        run: curl -fsS --retry 12 --retry-delay 10 --retry-all-errors "$APP_URL/api/health"
+
+  promote:
+    name: Tag healthy release as latest
+    needs: deploy
+    if: needs.deploy.outputs.tag != 'latest'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - env:
+          TAG: ${{ needs.deploy.outputs.tag }}
+        run: |
+          for app in api web scraper ocr; do
+            image="ghcr.io/${GITHUB_REPOSITORY,,}-$app"
+            docker buildx imagetools create -t "$image:latest" "$image:$TAG"
+          done
+
+  version-tag:
+    name: Add version tags to the existing images
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The tagged commit must already be on main (its sha-<short> images must exist)
+      - run: |
+          version="${GITHUB_REF_NAME#v}"
+          for app in api web scraper ocr; do
+            image="ghcr.io/${GITHUB_REPOSITORY,,}-$app"
+            docker buildx imagetools create \
+              -t "$image:$version" -t "$image:${version%.*}" "$image:sha-${GITHUB_SHA::7}"
+          done
