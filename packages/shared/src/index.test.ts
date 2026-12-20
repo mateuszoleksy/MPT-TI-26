@@ -32,6 +32,13 @@ describe('OfferFiltersSchema', () => {
     expect(OfferFiltersSchema.parse({ q: '   ' }).q).toBeUndefined();
   });
 
+  it('treats an empty quick category from query strings as absent', () => {
+    expect(OfferFiltersSchema.parse({ q: 'ser', quickCategory: '' })).toMatchObject({
+      q: 'ser',
+      quickCategory: undefined,
+    });
+  });
+
   it('rejects unknown stores and sort keys', () => {
     expect(OfferFiltersSchema.safeParse({ store: 'zabka' }).success).toBe(false);
     expect(OfferFiltersSchema.safeParse({ sort: 'bogus' }).success).toBe(false);
