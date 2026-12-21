@@ -119,7 +119,11 @@ describe('search, active filter chips, and pagination', () => {
     expect(screen.getByRole('button', { name: 'Student', pressed: true })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Pokaż wyniki' }));
 
-    expect(screen.getByRole('button', { name: 'Usuń filtr Kategoria: Student' })).toBeTruthy();
+    const removeFilter = screen.getByRole('button', { name: 'Usuń filtr Kategoria: Student' });
+    expect(removeFilter).toBeTruthy();
+    expect(removeFilter.querySelector('svg')?.getAttribute('width')).toBe('10');
+    expect(removeFilter.querySelector('svg')?.getAttribute('height')).toBe('10');
+    expect(removeFilter.querySelector('svg')?.getAttribute('stroke')).toBe('currentColor');
     await waitFor(() => expect(window.location.search).toContain('quickCategory=student'));
     fireEvent.click(screen.getByRole('button', { name: '96 ofert na stronę' }));
     await waitFor(() => expect(window.location.search).toContain('pageSize=96'));

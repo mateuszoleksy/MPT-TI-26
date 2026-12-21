@@ -430,24 +430,68 @@ export async function listSourceOffers(db: Database, filters: OfferFilters, now 
         .limit(filters.pageSize)
         .offset((filters.page - 1) * filters.pageSize);
       const pageKeys = [...new Set(rows.map((row) => row.groupKey))];
-      const sourceGroups = pageKeys.length
+      const sourceRows = pageKeys.length
         ? await tx
             .select({
               groupKey,
-              sources: sql<
-                SourceOffer['sources']
-              >`jsonb_agg(jsonb_build_object('id', ${table.id}, 'sourceUrl', ${table.payload}->>'sourceUrl', 'sourceName', coalesce(${table.payload}->>'sourceName', ${table.name}), 'leafletId', ${table.leafletId}, 'pageNumber', ${table.payload}->'pageNumber') order by ${table.id})`,
+              id: table.id,
+              sourceUrl: sql<string>`${table.payload}->>'sourceUrl'`,
+              sourceName: sql<string>`coalesce(${table.payload}->>'sourceName', ${table.name})`,
+              leafletId: table.leafletId,
+              pageNumber: sql<number>`${table.payload}->'pageNumber'`,
             })
             .from(table)
             .where(and(where, inArray(groupKey, pageKeys)))
-            .groupBy(groupKey)
+            .orderBy(asc(groupKey), asc(table.id))
         : [];
-      const sourcesByGroup = new Map(sourceGroups.map((group) => [group.groupKey, group.sources]));
+      const sourcesByGroup = new Map<unknown, NonNullable<SourceOffer['sources']>>();
+      for (const row of sourceRows) {
+        const sources = sourcesByGroup.get(row.groupKey) ?? [];
+        if (!sources.some((source) => source.sourceUrl === row.sourceUrl)) {
+          sources.push({
+            id: row.id,
+            sourceUrl: row.sourceUrl,
+            sourceName: row.sourceName,
+            leafletId: row.leafletId,
+            pageNumber: row.pageNumber,
+          });
+          sourcesByGroup.set(row.groupKey, sources);
+        }
+      }
       return {
         items: await mapRowsWithImages(
-          rows.map(({ payload, groupKey }) => ({
-            payload: { ...payload, sources: sourcesByGroup.get(groupKey) ?? [] },
-          })),
+          rows.map(({ payload, groupKey }) => {
+            const sources = sourcesByGroup.get(groupKey) ?? [];
+            const primarySource = sources.find((source) => source.sourceUrl === payload.sourceUrl);
+            const otherSources = sources
+              .filter((source) => source.sourceUrl !== payload.sourceUrl)
+              .sort((left, right) =>
+                left.sourceUrl < right.sourceUrl
+                  ? -1
+                  : left.sourceUrl > right.sourceUrl
+                    ? 1
+                    : left.id < right.id
+                      ? -1
+                      : left.id > right.id
+                        ? 1
+                        : 0,
+              );
+            return {
+              payload: {
+                ...payload,
+                sources: [
+                  primarySource ?? {
+                    id: payload.id,
+                    sourceUrl: payload.sourceUrl,
+                    sourceName: payload.sourceName,
+                    leafletId: payload.leafletId,
+                    pageNumber: payload.pageNumber,
+                  },
+                  ...otherSources,
+                ],
+              },
+            };
+          }),
         ),
         total: total.value,
         filters,
