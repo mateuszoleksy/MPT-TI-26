@@ -115,7 +115,7 @@ jobs:
         run: |
           # The compose file, Caddyfile and deploy.sh from this commit are embedded in the script
           {
-            echo 'set -euo pipefail'
+            echo 'set -eu'
             echo 'cd /srv/promo'
             for pair in docker-compose.prod.yml:docker-compose.yml Caddyfile:Caddyfile deploy.sh:deploy.sh; do
               echo "echo '$(base64 -w0 "deploy/${pair%%:*}")' | base64 -d > ${pair##*:}"
