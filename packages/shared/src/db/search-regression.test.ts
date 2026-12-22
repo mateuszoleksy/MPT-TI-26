@@ -5,6 +5,7 @@ import { migrate } from 'drizzle-orm/pglite/migrator';
 import { fileURLToPath } from 'node:url';
 import { OfferFiltersSchema } from '../index.js';
 import { listSourceOffers, saveSourceOffers, type Database } from './index.js';
+import { searchCaseOffers, searchCases } from './search-cases.fixture.js';
 import { searchPhraseCases, searchPhraseOffers } from './search-phrases.fixture.js';
 import * as schema from './schema.js';
 
@@ -34,4 +35,42 @@ for (const { query, expectedTitles, excludedTitles, description } of searchPhras
     for (const title of excludedTitles) expect(titles).not.toContain(title);
     expect(result.total).toBe(expectedTitles.length);
   });
+}
+
+const scenarioOffers = (ids: readonly string[]) =>
+  ids.map((id) => {
+    const offer = searchCaseOffers.find((candidate) => candidate.id === `search-case-${id}`);
+    if (!offer) throw new Error(`Unknown search fixture offer: ${id}`);
+    return offer;
+  });
+
+const runScenario = async (scenario: (typeof searchCases)[number]) => {
+  await actual.delete(schema.offerCandidates);
+  await saveSourceOffers(db, scenarioOffers(scenario.offerIds));
+  const result = await listSourceOffers(
+    db,
+    OfferFiltersSchema.parse({ q: scenario.query, sort: 'relevance', activeOn: '2026-11-11' }),
+  );
+  return result.items.map((item) => item.name);
+};
+
+const comparableTitles = (titles: readonly string[], ignoreOrder: boolean) =>
+  ignoreOrder ? [...titles].sort() : [...titles];
+
+for (const scenario of searchCases) {
+  const ignoreOrder = 'ignoreOrder' in scenario && scenario.ignoreOrder === true;
+  if (scenario.baselineStatus === 'PASS') {
+    test(`search acceptance PASS: ${scenario.id}`, async () => {
+      const titles = await runScenario(scenario);
+      expect(comparableTitles(titles, ignoreOrder)).toEqual(
+        comparableTitles(scenario.expectedTitles, ignoreOrder),
+      );
+    });
+  } else {
+    test(`search baseline FAIL, current output is pinned: ${scenario.id}`, async () => {
+      expect(await runScenario(scenario)).toEqual(scenario.baselineTitles);
+    });
+    // Keep the intended behavior visible without making the current CI suite fail.
+    test.todo(`search acceptance TODO: ${scenario.id}`);
+  }
 }
