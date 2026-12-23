@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { and, eq, gt, isNull, lte } from 'drizzle-orm';
 import type { Database } from './index.js';
 import {
@@ -80,4 +81,167 @@ export async function deleteExpiredUserSessions(db: Database, now = new Date()):
     .where(lte(userSessions.expiresAt, now))
     .returning({ id: userSessions.id });
   return deleted.length;
+}
+
+export interface AuthUserRecord {
+  id: string;
+  email: string;
+  passwordHash: string;
+  name: string | null;
+  createdAt: Date;
+}
+
+export interface AuthSessionRecord {
+  id: string;
+  userId: string;
+  tokenHash: string;
+  expiresAt: Date;
+  revokedAt: Date | null;
+  createdAt: Date;
+}
+
+export interface AuthSessionWithUser {
+  session: AuthSessionRecord;
+  user: AuthUserRecord;
+}
+
+export class EmailTakenError extends Error {
+  constructor() {
+    super('Email already taken');
+    this.name = 'EmailTakenError';
+  }
+}
+
+export interface AuthRepository {
+  findUserByEmail(email: string): Promise<AuthUserRecord | null>;
+  createUser(input: {
+    email: string;
+    passwordHash: string;
+    name: string | null;
+  }): Promise<AuthUserRecord>;
+  createSession(input: {
+    userId: string;
+    tokenHash: string;
+    expiresAt: Date;
+  }): Promise<AuthSessionRecord>;
+  findSessionByTokenHash(tokenHash: string): Promise<AuthSessionWithUser | null>;
+  revokeSessionByTokenHash(tokenHash: string, revokedAt: Date): Promise<boolean>;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current && typeof current === 'object'; depth++) {
+    const record = current as { code?: unknown; cause?: unknown };
+    if (record.code === '23505') return true;
+    current = record.cause;
+  }
+  return false;
+}
+
+export async function findUserSessionWithUserByTokenHash(
+  db: Database,
+  tokenHash: string,
+): Promise<AuthSessionWithUser | null> {
+  const [row] = await db
+    .select({ session: userSessions, user: users })
+    .from(userSessions)
+    .innerJoin(users, eq(userSessions.userId, users.id))
+    .where(eq(userSessions.tokenHash, tokenHash))
+    .limit(1);
+  return row ?? null;
+}
+
+export function createPostgresAuthRepository(db: Database): AuthRepository {
+  return {
+    async findUserByEmail(email) {
+      return (await findUserByEmail(db, email)) ?? null;
+    },
+
+    async createUser({ email, passwordHash, name }) {
+      try {
+        return await createUser(db, { email, passwordHash, name });
+      } catch (error) {
+        if (isUniqueViolation(error)) throw new EmailTakenError();
+        throw error;
+      }
+    },
+
+    async createSession({ userId, tokenHash, expiresAt }) {
+      return createUserSession(db, { userId, tokenHash, expiresAt });
+    },
+
+    async findSessionByTokenHash(tokenHash) {
+      return findUserSessionWithUserByTokenHash(db, tokenHash);
+    },
+
+    async revokeSessionByTokenHash(tokenHash, revokedAt) {
+      return Boolean(await revokeUserSession(db, tokenHash, revokedAt));
+    },
+  };
+}
+
+export function createInMemoryAuthRepository(now: () => Date = () => new Date()): AuthRepository {
+  const usersByEmail = new Map<string, AuthUserRecord>();
+  const usersById = new Map<string, AuthUserRecord>();
+  const sessionsByTokenHash = new Map<string, AuthSessionRecord>();
+
+  return {
+    async findUserByEmail(email) {
+      const user = usersByEmail.get(email);
+      return user ? { ...user } : null;
+    },
+
+    async createUser({ email, passwordHash, name }) {
+      if (usersByEmail.has(email)) throw new EmailTakenError();
+      const user: AuthUserRecord = {
+        id: randomUUID(),
+        email,
+        passwordHash,
+        name,
+        createdAt: new Date(now().getTime()),
+      };
+      usersByEmail.set(email, user);
+      usersById.set(user.id, user);
+      return { ...user };
+    },
+
+    async createSession({ userId, tokenHash, expiresAt }) {
+      const session: AuthSessionRecord = {
+        id: randomUUID(),
+        userId,
+        tokenHash,
+        expiresAt: new Date(expiresAt.getTime()),
+        revokedAt: null,
+        createdAt: new Date(now().getTime()),
+      };
+      sessionsByTokenHash.set(tokenHash, session);
+      return { ...session };
+    },
+
+    async findSessionByTokenHash(tokenHash) {
+      const session = sessionsByTokenHash.get(tokenHash);
+      if (!session) return null;
+      const user = usersById.get(session.userId);
+      if (!user) return null;
+      return {
+        session: {
+          ...session,
+          expiresAt: new Date(session.expiresAt.getTime()),
+          revokedAt: session.revokedAt ? new Date(session.revokedAt.getTime()) : null,
+          createdAt: new Date(session.createdAt.getTime()),
+        },
+        user: {
+          ...user,
+          createdAt: new Date(user.createdAt.getTime()),
+        },
+      };
+    },
+
+    async revokeSessionByTokenHash(tokenHash, revokedAt) {
+      const session = sessionsByTokenHash.get(tokenHash);
+      if (!session || session.revokedAt !== null) return false;
+      session.revokedAt = new Date(revokedAt.getTime());
+      return true;
+    },
+  };
 }
