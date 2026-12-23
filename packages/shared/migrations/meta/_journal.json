@@ -36,6 +36,13 @@
       "when": 1797628801000,
       "tag": "0004_offer_name_trgm",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797976300000,
+      "tag": "0005_auth_users_sessions",
+      "breakpoints": true
     }
   ]
 }

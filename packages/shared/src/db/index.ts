@@ -31,6 +31,19 @@ export function connectDatabase(url = process.env.DATABASE_URL) {
   return { db: drizzle(pool, { schema }), close: () => pool.end() };
 }
 export type Database = NodePgDatabase<typeof schema>;
+export {
+  createUser,
+  createUserSession,
+  deleteExpiredUserSessions,
+  findActiveUserSessionByTokenHash,
+  findUserByEmail,
+  findUserById,
+  revokeUserSession,
+  type CreateUserInput,
+  type CreateUserSessionInput,
+  type User,
+  type UserSession,
+} from './auth.js';
 
 export async function checkDatabase(db: Database) {
   await db.execute(sql`select 1`);
