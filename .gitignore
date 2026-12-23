@@ -8,3 +8,5 @@ coverage/
 .venv/
 __pycache__/
 .cache/
+test-results/
+playwright-report/

@@ -14,10 +14,11 @@
     "dev:web": "npm run dev -w @promo/web",
     "dev:scraper": "npm run dev -w @promo/scraper",
     "build": "npm run build --workspaces --if-present",
-    "lint": "oxlint apps packages",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "oxlint apps packages e2e",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p e2e",
     "format": "prettier --write .",
     "test": "npm run test --workspaces --if-present",
+    "test:e2e:deployed": "playwright test -c e2e/playwright.config.ts",
     "format:check": "prettier --check .",
     "offers:blix": "npm run offers:blix -w @promo/scraper --",
     "db:migrate": "node --env-file-if-exists=.env --import tsx packages/shared/src/db/migrate.ts",
@@ -26,6 +27,7 @@
     "offers:match-images": "npm run offers:match-images -w @promo/scraper --"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^24.19.2",
     "oxlint": "^1.98.0",
     "prettier": "^3.10.3",
