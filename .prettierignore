@@ -1,3 +1,5 @@
 package-lock.json
 dist/
 apps/scraper/src/adapters/__fixtures__/*.json
+test-results/
+playwright-report/
