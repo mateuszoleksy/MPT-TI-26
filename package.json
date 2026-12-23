@@ -19,6 +19,7 @@
     "format": "prettier --write .",
     "test": "npm run test --workspaces --if-present",
     "test:e2e:deployed": "playwright test -c e2e/playwright.config.ts",
+    "test:e2e:auth": "playwright test -c e2e/playwright.auth.config.ts",
     "format:check": "prettier --check .",
     "offers:blix": "npm run offers:blix -w @promo/scraper --",
     "db:migrate": "node --env-file-if-exists=.env --import tsx packages/shared/src/db/migrate.ts",
