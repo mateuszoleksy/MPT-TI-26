@@ -32,13 +32,21 @@ export function connectDatabase(url = process.env.DATABASE_URL) {
 }
 export type Database = NodePgDatabase<typeof schema>;
 export {
+  EmailTakenError,
+  createInMemoryAuthRepository,
+  createPostgresAuthRepository,
   createUser,
   createUserSession,
   deleteExpiredUserSessions,
   findActiveUserSessionByTokenHash,
   findUserByEmail,
   findUserById,
+  findUserSessionWithUserByTokenHash,
   revokeUserSession,
+  type AuthRepository,
+  type AuthSessionRecord,
+  type AuthSessionWithUser,
+  type AuthUserRecord,
   type CreateUserInput,
   type CreateUserSessionInput,
   type User,

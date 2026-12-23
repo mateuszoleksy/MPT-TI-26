@@ -4,6 +4,9 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { fileURLToPath } from 'node:url';
 import {
+  EmailTakenError,
+  createInMemoryAuthRepository,
+  createPostgresAuthRepository,
   createUser,
   createUserSession,
   deleteExpiredUserSessions,
@@ -11,6 +14,7 @@ import {
   findUserByEmail,
   findUserById,
   revokeUserSession,
+  type AuthRepository,
   type Database,
 } from './index.js';
 import * as schema from './schema.js';
@@ -114,4 +118,60 @@ test('rejects sessions that reference a missing user', async () => {
       expiresAt: new Date('2026-12-29T12:00:00.000Z'),
     }),
   ).rejects.toThrow();
+});
+
+async function runRepositoryContractTests(repo: AuthRepository) {
+  expect(await repo.findUserByEmail('repo@example.com')).toBeNull();
+
+  const user = await repo.createUser({
+    email: 'repo@example.com',
+    passwordHash: 'scrypt$16384$8$1$salt$hash',
+    name: 'Jan Kowalski',
+  });
+  expect(user.id).toMatch(/^[0-9a-f-]{36}$/i);
+  expect(user.email).toBe('repo@example.com');
+  expect(user.name).toBe('Jan Kowalski');
+  expect(user.createdAt).toBeInstanceOf(Date);
+
+  const loaded = await repo.findUserByEmail('repo@example.com');
+  expect(loaded?.id).toBe(user.id);
+  expect(loaded?.passwordHash).toBe('scrypt$16384$8$1$salt$hash');
+
+  await expect(
+    repo.createUser({
+      email: 'repo@example.com',
+      passwordHash: 'scrypt$16384$8$1$other$hash',
+      name: null,
+    }),
+  ).rejects.toThrow(EmailTakenError);
+
+  const expiresAt = new Date('2027-01-01T00:00:00.000Z');
+  const session = await repo.createSession({
+    userId: user.id,
+    tokenHash: 'repo-token-hash-1',
+    expiresAt,
+  });
+  expect(session.userId).toBe(user.id);
+  expect(session.revokedAt).toBeNull();
+  expect(session.expiresAt.toISOString()).toBe(expiresAt.toISOString());
+
+  const joined = await repo.findSessionByTokenHash('repo-token-hash-1');
+  expect(joined?.session.id).toBe(session.id);
+  expect(joined?.user.email).toBe('repo@example.com');
+  expect(await repo.findSessionByTokenHash('missing-token')).toBeNull();
+
+  const revokedAt = new Date('2026-12-23T10:00:00.000Z');
+  expect(await repo.revokeSessionByTokenHash('repo-token-hash-1', revokedAt)).toBe(true);
+  expect(await repo.revokeSessionByTokenHash('repo-token-hash-1', new Date())).toBe(false);
+
+  const afterRevoke = await repo.findSessionByTokenHash('repo-token-hash-1');
+  expect(afterRevoke?.session.revokedAt?.toISOString()).toBe(revokedAt.toISOString());
+}
+
+test('createPostgresAuthRepository works with migrated Drizzle auth tables', async () => {
+  await runRepositoryContractTests(createPostgresAuthRepository(db));
+});
+
+test('createInMemoryAuthRepository matches PostgreSQL repository semantics', async () => {
+  await runRepositoryContractTests(createInMemoryAuthRepository());
 });
