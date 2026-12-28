@@ -14,6 +14,37 @@ fi
 
 cd /srv/promo
 
+ensure_auth_env() {
+  if [[ ! -e .env ]]; then
+    (umask 077; : > .env)
+  fi
+  chmod 600 .env
+
+  if ! grep -Eq '^AUTH_SESSION_SECRET=.+$' .env; then
+    local secret
+    secret=$(openssl rand -hex 32 2>/dev/null || od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+    if [[ ! $secret =~ ^[[:xdigit:]]{64}$ ]]; then
+      echo "Failed to generate AUTH_SESSION_SECRET" >&2
+      return 1
+    fi
+
+    if grep -q '^AUTH_SESSION_SECRET=' .env; then
+      sed -i "s|^AUTH_SESSION_SECRET=.*|AUTH_SESSION_SECRET=$secret|" .env
+    else
+      printf 'AUTH_SESSION_SECRET=%s\n' "$secret" >> .env
+    fi
+    echo "Generated AUTH_SESSION_SECRET in .env"
+  fi
+
+  if ! grep -q '^AUTH_COOKIE_SECURE=' .env; then
+    printf 'AUTH_COOKIE_SECURE=true\n' >> .env
+  fi
+
+  chmod 600 .env
+}
+
+ensure_auth_env
+
 upsert() {
   if grep -q "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else echo "$1=$2" >>.env; fi
 }
