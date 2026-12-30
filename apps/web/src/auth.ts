@@ -3,6 +3,7 @@ import {
   AUTH_PASSWORD_MAX_LENGTH,
   AUTH_PASSWORD_MIN_LENGTH,
   AUTH_ROUTES,
+  AuthSessionResponseSchema,
   LoginRequestSchema,
   RegisterRequestSchema,
   type AuthErrorCode,
@@ -104,7 +105,14 @@ export async function logout(): Promise<void> {
 export async function me(): Promise<AuthUser | null> {
   if (useMock()) return mock.me();
   try {
-    return (await request<{ user: AuthUser }>(AUTH_ROUTES.me)).user;
+    const response = await request<unknown>(AUTH_ROUTES.me);
+    const parsed = AuthSessionResponseSchema.safeParse(response);
+
+    if (!parsed.success) {
+      throw new AuthError('INTERNAL_ERROR', messages.INTERNAL_ERROR);
+    }
+
+    return parsed.data.user;
   } catch (err) {
     if (
       err instanceof AuthError &&

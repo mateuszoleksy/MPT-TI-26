@@ -553,6 +553,9 @@ export function App() {
                 {shoppingList.totalQuantity}
               </span>
             </button>
+            <a className="btn btn-sm btn-outline-primary" href="/konto">
+              Moje konto
+            </a>
             <AuthNav />
           </div>
         </div>
