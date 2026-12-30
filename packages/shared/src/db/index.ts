@@ -403,10 +403,6 @@ export async function listSourceOffers(db: Database, filters: OfferFilters, now 
         };
       }
 
-      const [total] = await tx
-        .select({ value: sql<number>`count(distinct ${groupKey})::int` })
-        .from(table)
-        .where(where);
       const rankedRows = db
         .select({
           id: table.id,
@@ -431,6 +427,7 @@ export async function listSourceOffers(db: Database, filters: OfferFilters, now 
           reportedPrice: rankedRows.reportedPrice,
           validTo: rankedRows.validTo,
           updatedAt: rankedRows.updatedAt,
+          total: sql<number>`(count(*) over())::int`.as('total'),
         })
         .from(rankedRows)
         .where(sql`${rankedRows.groupRank} = 1`)
@@ -445,11 +442,20 @@ export async function listSourceOffers(db: Database, filters: OfferFilters, now 
         .select({
           payload: fastGrouped.payload,
           groupKey: fastGrouped.groupKey,
+          total: fastGrouped.total,
         })
         .from(fastGrouped)
         .orderBy(fastOrder, asc(fastGrouped.id))
         .limit(filters.pageSize)
         .offset((filters.page - 1) * filters.pageSize);
+      let total = rows[0]?.total;
+      if (total === undefined) {
+        const [count] = await tx
+          .select({ value: sql<number>`count(distinct ${groupKey})::int` })
+          .from(table)
+          .where(where);
+        total = count.value;
+      }
       const pageKeys = [...new Set(rows.map((row) => row.groupKey))];
       const sourceRows = pageKeys.length
         ? await tx
@@ -514,7 +520,7 @@ export async function listSourceOffers(db: Database, filters: OfferFilters, now 
             };
           }),
         ),
-        total: total.value,
+        total,
         filters,
       };
     },

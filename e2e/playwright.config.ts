@@ -6,7 +6,7 @@ export default defineConfig({
   testDir: './deployed',
   timeout: 45_000,
   // The unfiltered offer list is a heavy query; more parallel tests slow down the real site
-  workers: 2,
+  workers: 1,
   expect: { timeout: 10_000 },
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
